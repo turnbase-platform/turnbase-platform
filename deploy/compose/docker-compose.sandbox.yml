@@ -3,38 +3,18 @@
 #   (cd ../../../turnbase-game-host && ./mvnw package)
 #   docker build -f ../../../turnbase-game-host/sandbox/Dockerfile \
 #     -t turnbase/game-sandbox:dev ../../../turnbase-game-host
+#   sudo apparmor_parser -r sandbox/apparmor    # only where Docker uses AppArmor (most Linux servers)
 #   docker compose -f docker-compose.yml -f docker-compose.sandbox.yml up -d
 #
-# `game-sandbox` is the only container allowed to create sandboxes. It has no network and no
-# credentials; the Game Host reaches it through one Unix socket on a shared volume and has no
-# privileges of its own.
+# `game-sandbox` is the only container allowed to create sandboxes. What it may do is in sandbox/, a
+# copy of turnbase-game-host's sandbox/: change it there, then run scripts/sync-sandbox-files.sh in
+# the umbrella repository.
 
 services:
   game-sandbox:
-    image: turnbase/game-sandbox:dev
-    restart: unless-stopped
-    network_mode: none
-    read_only: true
-    tmpfs:
-      - /run/runsc
-      - /run/bundles
-      - /tmp
-    cap_drop: [ALL]
-    # What gVisor needs to build a sandbox. The sandboxed game itself gets none of these.
-    cap_add: [SYS_ADMIN, SYS_CHROOT, SETUID, SETGID, SETPCAP, SYS_PTRACE]
-    security_opt:
-      - seccomp=unconfined
-      - apparmor=unconfined
-      - writable-cgroups=true
-    environment:
-      SANDBOX_POOL_SIZE: ${TURNBASE_SANDBOX_POOL_SIZE:-2}
-    volumes:
-      - sandbox-socket:/run/turnbase-sandbox
-    healthcheck:
-      test: ["CMD", "test", "-S", "/run/turnbase-sandbox/launcher.sock"]
-      interval: 2s
-      timeout: 2s
-      retries: 20
+    extends:
+      file: sandbox/launcher.yml
+      service: game-sandbox
 
   gamehost:
     depends_on:

@@ -1,0 +1,47 @@
+# The launcher's container: the only one allowed to create game sandboxes (ADR-0023). A compose
+# service, extended by turnbase-platform's deploy/compose, which holds a copy of this file and of the
+# two profiles; SandboxedGamesIT starts the launcher with the privileges written here. Change them
+# here, then run scripts/sync-sandbox-files.sh in the umbrella repository.
+#
+# It has no network and no credentials. The Game Host reaches it through one Unix socket on a shared
+# volume and has no privileges of its own. Needs Docker 28 or later (writable-cgroups).
+
+services:
+  game-sandbox:
+    image: turnbase/game-sandbox:dev
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /run/runsc
+      - /run/bundles
+      - /tmp
+    cap_drop: [ALL]
+    # What gVisor needs to build a sandbox; the process that runs a game keeps none of it. Without:
+    cap_add:
+      - SYS_ADMIN # no namespaces, no mounts, no device filter on the sandbox's cgroup
+      - SYS_CHROOT # gVisor's file server and kernel cannot lock themselves into an empty root
+      - SETUID # gVisor refuses to start: it cannot become the unprivileged user 65534
+      - SETGID # the same, for the group
+    security_opt:
+      - no-new-privileges=true
+      - seccomp=sandbox/seccomp.json
+      # Ignored by a Docker without AppArmor (Docker Desktop). With AppArmor the profile must be
+      # loaded first, or the container does not start: sudo apparmor_parser -r sandbox/apparmor
+      - apparmor=turnbase-game-sandbox
+      - writable-cgroups=true
+    environment:
+      SANDBOX_POOL_SIZE: ${TURNBASE_SANDBOX_POOL_SIZE:-2}
+    volumes:
+      - sandbox-socket:/run/turnbase-sandbox
+    healthcheck:
+      # The image has no shell; this starts a small JVM, so it is frequent only while starting.
+      test: ["CMD", "/rootfs/jre/bin/java", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xmx16m",
+             "-cp", "/opt/launcher/classes", "io.turnbase.gamehost.launcher.LauncherCheck"]
+      interval: 60s
+      timeout: 5s
+      start_period: 30s
+      start_interval: 1s
+
+volumes:
+  sandbox-socket:

@@ -1,0 +1,99 @@
+# AppArmor profile of the sandbox launcher's container (ADR-0023). Load it on every machine that runs
+# the launcher and has AppArmor:  sudo apparmor_parser -r sandbox/apparmor
+#
+# Everything not named is refused. The game itself never sees these rules: it runs on gVisor's kernel,
+# and this profile is what holds gVisor's processes if one of them is taken over.
+
+abi <abi/4.0>,
+
+profile turnbase-game-sandbox flags=(attach_disconnected,mediate_deleted) {
+  # The same four as in launcher.yml.
+  capability sys_admin,
+  capability sys_chroot,
+  capability setuid,
+  capability setgid,
+  # The container does not have these. gVisor holds them only over the user namespace it creates for
+  # a sandbox: to configure and stop the process in it, and for that process to give up everything.
+  capability kill,
+  capability setpcap,
+  capability sys_nice,
+
+  # The sandbox process lives in a user namespace of its own.
+  userns,
+
+  # Unix sockets and nothing else.
+  network unix,
+
+  # gVisor's processes trace and signal each other; Docker and the kernel may signal them.
+  ptrace (trace, tracedby, read, readby) peer=turnbase-game-sandbox,
+  signal (send, receive) peer=turnbase-game-sandbox,
+  signal (receive) peer=unconfined,
+  signal (receive) peer=runc,
+  unix peer=(label=turnbase-game-sandbox),
+  unix (create, bind, listen, accept, connect, send, receive, getattr, setattr, getopt, setopt, shutdown),
+
+  # Exactly the mounts gVisor makes, each at its own place. SYS_ADMIN would otherwise allow mounting a
+  # writable /proc or a device where the file rules below allow writing, which is a way to the host.
+  mount options=(rw, rslave) -> /,
+  mount options=(rw, bind) / -> /run/runsc/null-netns,
+  # The file server's root.
+  mount fstype=tmpfs options=(rw, nosuid, nodev, noexec) runsc-root -> /proc/fs/,
+  mount options=(rw, unbindable) -> /proc/fs/,
+  mount options=(rw, rbind) /proc/ -> /proc/fs/proc/,
+  mount options=(rw, bind) /proc/fs/proc/[0-9]*/fd/ -> /proc/fs/proc/fs/,
+  mount options=(rw, rbind) /rootfs/ -> /proc/fs/root/,
+  mount options=(rw, rslave) -> /proc/fs/root/,
+  mount options=(ro, nosuid, nodev, remount, bind) -> /proc/fs/root/,
+  mount options=(ro, nosuid, nodev, noexec, remount, bind) -> /proc/fs/,
+  pivot_root oldroot=/proc/fs/ /proc/fs/,
+  # The sandbox process's root.
+  mount fstype=tmpfs options=(rw, nosuid, nodev, noexec) runsc-root -> /tmp/,
+  mount fstype=tmpfs options=(rw, nosuid, nodev, noexec) runsc-proc -> /tmp/proc/,
+  mount options=(rw, rbind) /proc/ -> /tmp/proc/host-proc/,
+  mount fstype=proc options=(ro, nosuid, nodev, noexec) proc -> /tmp/proc/sandbox-proc/,
+  mount options=(ro, nosuid, nodev, noexec, remount, bind) -> /tmp/,
+  pivot_root oldroot=/tmp/ /tmp/,
+  umount /,
+  umount /proc/,
+
+  / r,
+  /** r,
+
+  # The programs of the image, all under this same profile.
+  /rootfs/jre/bin/java mrix,
+  /rootfs/jre/lib/** mr,
+  /rootfs/jre/lib/jspawnhelper mrix,
+  /usr/local/bin/runsc mrix,
+  /usr/local/bin/gvisor-bin/* mrix,
+  /{usr/,}lib{,64}/** mr,
+
+  # The same game files as gVisor's file server sees them, once locked in: mapped, never run.
+  /root/** mr,
+
+  # State of sandboxes, all in memory.
+  owner /run/runsc/** rwkl,
+  /run/runsc/runsc-*.sock rw,
+  owner /run/bundles/** rwk,
+  owner /tmp/{etc,proc,proc/host-proc,proc/sandbox-proc,proc/sys,proc/sys/kernel,proc/sys/vm}/ rw,
+  owner /tmp/etc/* rw,
+  owner /tmp/proc/{self,cpuinfo} rw,
+  owner /tmp/proc/sys/kernel/cap_last_cap rw,
+  owner /tmp/proc/sys/vm/mmap_min_addr rw,
+  /run/turnbase-sandbox/launcher.sock rw,
+
+  # Limits of sandboxes.
+  /sys/fs/cgroup/** rwk,
+  deny /sys/[^f]*/** w,
+
+  # gVisor reaches its own files through /proc and maps the ids of its user namespace there.
+  owner /proc/*/{uid_map,gid_map,setgroups,oom_score_adj,coredump_filter} rw,
+  deny /proc/sys/** w,
+  deny /proc/sysrq-trigger rw,
+  deny /proc/kcore rw,
+
+  # The root gVisor's file server locks itself into is assembled on a tmpfs mounted here.
+  owner /proc/fs/{,etc/,proc/,root/} rw,
+  owner /proc/fs/etc/* rw,
+
+  /dev/{null,zero,full,random,urandom} rw,
+}
