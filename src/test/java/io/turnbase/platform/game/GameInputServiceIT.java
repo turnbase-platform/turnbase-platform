@@ -28,7 +28,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -54,7 +53,10 @@ class GameInputServiceIT extends PostgresIntegrationTest {
   static final List<UUID> GAME_OVERS = new CopyOnWriteArrayList<>();
   static final List<UUID> SESSION_FAILURES = new CopyOnWriteArrayList<>();
 
-  @Configuration
+  /**
+   * Handed to this test's own context. Not a {@code @Configuration}: component scanning would put
+   * these recorders in place of the real beans in every other IT.
+   */
   static class Recorder {
     @Bean
     @Primary
@@ -63,7 +65,6 @@ class GameInputServiceIT extends PostgresIntegrationTest {
         if (FAIL_FANOUT.get()) {
           throw new IllegalStateException("fan-out failed");
         }
-        // The context's own template: this nested configuration is scanned into other ITs too.
         WATERMARK_AT_DELIVERY.put(sequence, redis.opsForValue().get("delivered:" + sessionId));
         DELIVERED.add(new Delivered(sessionId, sequence, effects.size()));
         return effects.stream()

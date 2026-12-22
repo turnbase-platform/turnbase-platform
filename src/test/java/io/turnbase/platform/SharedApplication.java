@@ -4,6 +4,7 @@ import java.net.URI;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,6 +39,11 @@ import software.amazon.awssdk.services.s3.model.S3Object;
  * <p>Callers must not close the returned context.
  */
 public final class SharedApplication {
+
+  /** Postgres' SQLSTATE for the side of a deadlock it ended. */
+  private static final String DEADLOCK_DETECTED = "40P01";
+
+  private static final int MAX_TRUNCATE_ATTEMPTS = 5;
 
   private static final Map<List<String>, ConfigurableApplicationContext> CACHE =
       new LinkedHashMap<>();
@@ -96,7 +102,7 @@ public final class SharedApplication {
         }
       }
       if (!tables.isEmpty()) {
-        statement.execute("truncate " + String.join(", ", tables) + " restart identity cascade");
+        truncate(statement, tables);
       }
       // Everything but what a live instance wrote about itself at boot: its liveness key and the
       // platform sentinel are not recreated until the next boot (or lease renewal, which a test
@@ -113,6 +119,24 @@ public final class SharedApplication {
       throw new IllegalStateException(e);
     }
     emptyBucket();
+  }
+
+  /**
+   * A live context may still be finishing the previous test's work, a disconnect for instance, and
+   * takes its locks in another order. Postgres then ends one side as a deadlock; if that is this
+   * one, the other has gone on and the truncation is simply repeated.
+   */
+  private static void truncate(Statement statement, List<String> tables) throws SQLException {
+    for (int attempt = 1; ; attempt++) {
+      try {
+        statement.execute("truncate " + String.join(", ", tables) + " restart identity cascade");
+        return;
+      } catch (SQLException e) {
+        if (!DEADLOCK_DETECTED.equals(e.getSQLState()) || attempt == MAX_TRUNCATE_ATTEMPTS) {
+          throw e;
+        }
+      }
+    }
   }
 
   private static void emptyBucket() {

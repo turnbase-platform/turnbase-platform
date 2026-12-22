@@ -30,19 +30,29 @@ import tools.jackson.databind.json.JsonMapper;
  * itself, under {@link RoomEventExecutor}'s lock, which is the authoritative check the section
  * requires regardless of whether a fast-fail also exists — required here in particular, since a
  * racing {@code TRANSFER_HOST} can change {@code room.hostId} between the two.
+ *
+ * <p>{@code START_GAME} runs the game's own start code, so it leaves the thread that read the frame
+ * and runs in the room's {@link GameCallLanes lane}.
  */
 @Controller
 class RoomHostCommandController {
 
+  private static final long START_RETRY_AFTER_MS = 1_000;
+
   private final RoomService roomService;
   private final RoomCommandErrorSender errors;
   private final JsonMapper objectMapper;
+  private final GameCallLanes lanes;
 
   RoomHostCommandController(
-      RoomService roomService, RoomCommandErrorSender errors, JsonMapper objectMapper) {
+      RoomService roomService,
+      RoomCommandErrorSender errors,
+      JsonMapper objectMapper,
+      GameCallLanes lanes) {
     this.roomService = roomService;
     this.errors = errors;
     this.objectMapper = objectMapper;
+    this.lanes = lanes;
   }
 
   @MessageMapping("room.{roomId}.host")
@@ -51,6 +61,24 @@ class RoomHostCommandController {
       @Payload RoomCommandEnvelope envelope,
       Principal principal) {
     UUID hostUserId = userIdOf(principal);
+    if (!"START_GAME".equals(envelope.type())) {
+      execute(roomId, envelope, principal, hostUserId);
+      return;
+    }
+    if (!lanes.submit(
+        GameCallLanes.Kind.START, roomId, () -> execute(roomId, envelope, principal, hostUserId))) {
+      errors.send(
+          principal,
+          roomId,
+          envelope.correlationId(),
+          "ROOM_UNAVAILABLE_RETRY",
+          "The room is already starting its game.",
+          Map.of("retryAfterMs", START_RETRY_AFTER_MS));
+    }
+  }
+
+  private void execute(
+      UUID roomId, RoomCommandEnvelope envelope, Principal principal, UUID hostUserId) {
     try {
       dispatch(roomId, envelope, hostUserId);
     } catch (RoomCommandException e) {

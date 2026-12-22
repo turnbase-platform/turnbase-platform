@@ -26,7 +26,9 @@ import org.springframework.stereotype.Controller;
  * game backend computes for that viewer ({@link GameSyncService}), and the retained game log.
  * Membership is re-read at handler time; the channel check is only a fast-fail (IMP-GATE-93).
  *
- * <p>Lives in the {@code room} package because the participant tables are its internals.
+ * <p>Lives in the {@code room} package because the participant tables are its internals. The game
+ * is called from the session's {@link GameCallLanes lane}, never from the thread that read the
+ * frame; a request the lane has no place for fails with {@code RESYNC_FAILED} at once.
  */
 @Controller
 class GameSyncController {
@@ -37,16 +39,19 @@ class GameSyncController {
   private final RoomOutboxRepository outbox;
   private final GameSyncService sync;
   private final SimpMessagingTemplate messagingTemplate;
+  private final GameCallLanes lanes;
 
   GameSyncController(
       RoomGameStartRepository gameStart,
       RoomOutboxRepository outbox,
       GameSyncService sync,
-      SimpMessagingTemplate messagingTemplate) {
+      SimpMessagingTemplate messagingTemplate,
+      GameCallLanes lanes) {
     this.gameStart = gameStart;
     this.outbox = outbox;
     this.sync = sync;
     this.messagingTemplate = messagingTemplate;
+    this.lanes = lanes;
   }
 
   @MessageMapping("game.{sessionId}.sync")
@@ -76,16 +81,32 @@ class GameSyncController {
             .setDisplayName(actor.username())
             .setTeamId(actor.teamId() == null ? "" : actor.teamId().toString())
             .build();
+    if (!lanes.submit(
+        GameCallLanes.Kind.SYNC,
+        sessionId,
+        () -> sync(principal, user.userId(), sessionId, roomId, envelope, player ? self : null))) {
+      log.warn("sessionId={} sync for {} refused: too many waiting", sessionId, user.userId());
+      error(principal, sessionId, envelope, "RESYNC_FAILED");
+    }
+  }
+
+  private void sync(
+      Principal principal,
+      UUID userId,
+      UUID sessionId,
+      UUID roomId,
+      RoomCommandEnvelope envelope,
+      @Nullable PlayerRef player) {
     GameSyncService.Snapshot snapshot;
     try {
-      snapshot = sync.sync(sessionId, player ? self : null);
+      snapshot = sync.sync(sessionId, player);
     } catch (GameSyncService.ResyncFailedException e) {
-      log.warn("sessionId={} sync for {} failed: {}", sessionId, user.userId(), e.getMessage());
+      log.warn("sessionId={} sync for {} failed: {}", sessionId, userId, e.getMessage());
       error(principal, sessionId, envelope, "RESYNC_FAILED");
       return;
     }
     Map<String, Object> payload = new LinkedHashMap<>();
-    payload.put("init", init(sessionId, roomId, player, user.userId()));
+    payload.put("init", init(sessionId, roomId, player != null, userId));
     payload.put("view", snapshot.view());
     payload.put("log", snapshot.log());
     Map<String, Object> message = new LinkedHashMap<>();

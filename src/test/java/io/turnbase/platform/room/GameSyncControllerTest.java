@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -32,8 +33,9 @@ class GameSyncControllerTest {
   private final RoomGameStartRepository gameStart = mock(RoomGameStartRepository.class);
   private final GameSyncService sync = mock(GameSyncService.class);
   private final SimpMessagingTemplate messaging = mock(SimpMessagingTemplate.class);
+  private final GameCallLanes lanes = mock(GameCallLanes.class);
   private final GameSyncController controller =
-      new GameSyncController(gameStart, outbox, sync, messaging);
+      new GameSyncController(gameStart, outbox, sync, messaging, lanes);
 
   private final UUID sessionId = UUID.randomUUID();
   private final UUID roomId = UUID.randomUUID();
@@ -42,6 +44,16 @@ class GameSyncControllerTest {
   private final AuthenticatedUser principal = mock(AuthenticatedUser.class);
   private final RoomCommandEnvelope envelope =
       new RoomCommandEnvelope("REQUEST_GAME_SYNC", "c-1", null);
+
+  @BeforeEach
+  void callsRunAtOnce() {
+    when(lanes.submit(eq(GameCallLanes.Kind.SYNC), eq(sessionId), any()))
+        .thenAnswer(
+            call -> {
+              call.<Runnable>getArgument(2).run();
+              return true;
+            });
+  }
 
   @SuppressWarnings("unchecked")
   private Map<String, Object> sent(String destination) {
@@ -139,5 +151,19 @@ class GameSyncControllerTest {
 
     Map<String, Object> payload = child(sent("/queue/errors"), "payload");
     assertThat(payload).containsEntry("code", "RESYNC_FAILED");
+  }
+
+  @Test
+  void aSyncTheLaneHasNoPlaceForFailsAtOnce() {
+    member("PLAYER", teamId);
+    when(lanes.submit(eq(GameCallLanes.Kind.SYNC), eq(sessionId), any())).thenReturn(false);
+
+    controller.handle(sessionId, envelope, principal);
+
+    Map<String, Object> payload = child(sent("/queue/errors"), "payload");
+    assertThat(payload)
+        .containsEntry("code", "RESYNC_FAILED")
+        .containsEntry("correlationId", "c-1");
+    verify(sync, never()).sync(any(), any());
   }
 }

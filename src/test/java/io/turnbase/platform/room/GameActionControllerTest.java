@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -30,13 +31,24 @@ class GameActionControllerTest {
   private final SimpMessagingTemplate messaging = mock(SimpMessagingTemplate.class);
   private final ParticipantCache participants =
       new ParticipantCache(mock(RoomOwnershipService.class));
+  private final GameCallLanes lanes = mock(GameCallLanes.class);
   private final GameActionController controller =
-      new GameActionController(repository, participants, inputs, messaging, mapper);
+      new GameActionController(repository, participants, inputs, messaging, mapper, lanes);
 
   private final UUID sessionId = UUID.randomUUID();
   private final UUID userId = UUID.randomUUID();
   private final UUID teamId = UUID.randomUUID();
   private final AuthenticatedUser principal = mock(AuthenticatedUser.class);
+
+  @BeforeEach
+  void callsRunAtOnce() {
+    when(lanes.submit(eq(GameCallLanes.Kind.ACTION), eq(sessionId), any()))
+        .thenAnswer(
+            call -> {
+              call.<Runnable>getArgument(2).run();
+              return true;
+            });
+  }
 
   private RoomCommandEnvelope action(String json) throws Exception {
     return new RoomCommandEnvelope("SUBMIT_ACTION", "c-1", mapper.readTree(json));
@@ -127,6 +139,21 @@ class GameActionControllerTest {
     ArgumentCaptor<Object> sent = ArgumentCaptor.forClass(Object.class);
     verify(messaging).convertAndSendToUser(any(), eq("/queue/errors"), sent.capture());
     assertThat(sent.getValue().toString()).contains("ACTION_REJECTED", "kind=UNAVAILABLE");
+  }
+
+  @Test
+  void anActionTheLaneHasNoPlaceForIsRefusedAsBusyAndNeverReachesTheGame() throws Exception {
+    when(principal.userId()).thenReturn(userId);
+    stubActor("PLAYER", teamId, "bob");
+    when(lanes.submit(eq(GameCallLanes.Kind.ACTION), eq(sessionId), any())).thenReturn(false);
+
+    controller.handle(sessionId, action("{}"), principal);
+
+    ArgumentCaptor<Object> sent = ArgumentCaptor.forClass(Object.class);
+    verify(messaging).convertAndSendToUser(any(), eq("/queue/errors"), sent.capture());
+    assertThat(sent.getValue().toString())
+        .contains("ACTION_REJECTED", "kind=BUSY", "correlationId=c-1");
+    verify(inputs, never()).submitAction(any(), any());
   }
 
   private void stubActor(String role, @Nullable UUID team, String username) {

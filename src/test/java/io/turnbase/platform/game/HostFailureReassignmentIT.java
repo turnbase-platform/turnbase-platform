@@ -68,8 +68,7 @@ class HostFailureReassignmentIT extends PostgresIntegrationTest {
 
   /**
    * Registered programmatically, not as a nested {@code @Configuration}: component scanning would
-   * pull a nested one into every other IT in this package (and {@code GameInputServiceIT}'s own
-   * recorder, scanned into this context, is overridden by the same bean names).
+   * pull a nested one into every other IT.
    */
   static void recorders(org.springframework.context.support.GenericApplicationContext context) {
     context.registerBean(

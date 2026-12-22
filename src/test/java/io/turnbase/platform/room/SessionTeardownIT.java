@@ -233,8 +233,6 @@ class SessionTeardownIT extends PostgresIntegrationTest {
             + context.getBean(RoomOutboxRepository.class).roomOfActiveSession(sessionId)
             + " "
             + context.getBean(RoomOwnershipService.class).claim(roomId));
-    // By type, not by interface: GameInputServiceIT's recording listener is @Primary and is
-    // picked up by component scanning in every test context.
     RoomGameEndListener listener = context.getBean(RoomGameEndListener.class);
     listener.onGameOver(sessionId);
     listener.onGameOver(sessionId); // a replayed sequence announces the end again: a no-op

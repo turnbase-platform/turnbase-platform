@@ -37,10 +37,12 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
   /**
    * Waiting frames per STOMP channel executor: none. A thread pool only grows past its core size
-   * when its queue refuses a task, and the inbound handlers block on the Game Host, so a queue in
-   * front of four core threads capped the platform at four concurrent calls (32 pairs: move round
-   * trip p50 25 ms -> 43 ms, platform CPU 2.3 -> 1.9 cores). With a hand-off the pool grows to its
-   * maximum and a frame beyond that runs on the publishing thread.
+   * when its queue refuses a task, and the inbound handlers block on Postgres and Redis (on the
+   * Game Host too when this was measured, before {@code GameCallLanes}), so a queue in front of
+   * four core threads capped the platform at four concurrent handlers (32 pairs: move round trip
+   * p50 25 ms -> 43 ms, platform CPU 2.3 -> 1.9 cores). With a hand-off the pool grows to its
+   * maximum and a frame beyond that runs on the publishing thread, so no handler may wait for a
+   * game there.
    */
   static final int CHANNEL_QUEUE_CAPACITY = 0;
 

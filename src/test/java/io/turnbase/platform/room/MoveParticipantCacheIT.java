@@ -128,7 +128,20 @@ class MoveParticipantCacheIT extends PostgresIntegrationTest {
         ctx().getBean(ParticipantCache.class),
         inputs,
         messaging,
-        JsonMapper.builder().build());
+        JsonMapper.builder().build(),
+        callsRunAtOnce());
+  }
+
+  /** The statements are counted when {@code handle} returns, so the call must be over by then. */
+  private static GameCallLanes callsRunAtOnce() {
+    GameCallLanes lanes = mock(GameCallLanes.class);
+    when(lanes.submit(any(), any(), any()))
+        .thenAnswer(
+            call -> {
+              call.<Runnable>getArgument(2).run();
+              return true;
+            });
+    return lanes;
   }
 
   private static RoomCommandEnvelope action() {

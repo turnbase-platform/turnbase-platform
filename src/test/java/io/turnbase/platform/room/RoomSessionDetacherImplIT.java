@@ -79,7 +79,6 @@ class RoomSessionDetacherImplIT extends PostgresIntegrationTest {
     setActiveSession(context, roomId, sessionId);
     context.getBean(RoomOwnershipService.class).claim(roomId);
 
-    // By class: GameInputServiceIT's @Primary recorder is component-scanned into every IT context.
     context.getBean(RoomSessionFailureListener.class).onRetryLimitReached(sessionId);
 
     Map<String, Object> room = roomRow(context, roomId);

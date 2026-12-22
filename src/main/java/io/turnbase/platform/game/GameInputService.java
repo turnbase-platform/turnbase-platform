@@ -117,7 +117,9 @@ public class GameInputService {
    * per session. The Game Host treats {@code sequence <= lastAppliedSequence} as a replay, so two
    * actions that allocated 43 and 44 and arrived as 44, 43 would silently drop the first — the
    * allocate-and-dispatch pair must not interleave. Room affinity puts every action of a session on
-   * this pod, which is why a pod-local lock suffices here.
+   * this pod, which is why a pod-local lock suffices here. The lock only keeps the pair together;
+   * the order of a session's actions, and the bound on how many wait, are the caller's lane. Blocks
+   * for as long as the game takes, so never call it from a thread other rooms need.
    */
   public Result submitAction(UUID sessionId, ActionInput action) {
     ReentrantLock lock = submitLocks.retain(sessionId);
