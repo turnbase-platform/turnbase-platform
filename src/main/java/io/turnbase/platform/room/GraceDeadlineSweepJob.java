@@ -220,8 +220,9 @@ class GraceDeadlineSweepJob {
   // ---------------------------------------------------------------------
 
   private void drainOutbox() {
-    for (RoomRecords.OutboxRow row : outboxRows.pendingOutboxRows(OUTBOX_DRAIN_BATCH)) {
-      outbox.drainOne(row);
-    }
+    outboxRows.pendingOutboxRows(OUTBOX_DRAIN_BATCH).stream()
+        .map(RoomRecords.OutboxRow::sessionId)
+        .distinct()
+        .forEach(outbox::drainLater);
   }
 }

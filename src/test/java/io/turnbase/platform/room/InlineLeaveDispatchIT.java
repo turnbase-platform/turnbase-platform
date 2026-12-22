@@ -1,7 +1,10 @@
 package io.turnbase.platform.room;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
+import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.HikariPoolMXBean;
 import io.grpc.Server;
 import io.grpc.Status;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
@@ -15,11 +18,18 @@ import io.turnbase.platform.PostgresIntegrationTest;
 import io.turnbase.platform.SharedApplication;
 import io.turnbase.platform.UsesSharedApplication;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +50,11 @@ class InlineLeaveDispatchIT extends PostgresIntegrationTest {
   private static final List<ProcessInputRequest> RECEIVED = new CopyOnWriteArrayList<>();
   private static volatile boolean hostHealthy = true;
 
+  /** While set, the fake host answers this session only once the latch opens: a hung game. */
+  private static volatile @Nullable UUID hungSession;
+
+  private static volatile CountDownLatch release = new CountDownLatch(0);
+
   private static ConfigurableApplicationContext context;
   private static Server fakeHost;
   private static JdbcClient jdbc;
@@ -58,6 +73,9 @@ class InlineLeaveDispatchIT extends PostgresIntegrationTest {
                       return;
                     }
                     RECEIVED.add(request);
+                    if (request.getSessionId().equals(String.valueOf(hungSession))) {
+                      awaitRelease();
+                    }
                     out.onNext(
                         ProcessInputResponse.newBuilder()
                             .setResult(
@@ -93,6 +111,19 @@ class InlineLeaveDispatchIT extends PostgresIntegrationTest {
     redis.opsForHash().put("host:leave-host", "address", "127.0.0.1:" + fakeHost.getPort());
   }
 
+  private static void awaitRelease() {
+    try {
+      boolean unused = release.await(30, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  @AfterEach
+  void letTheHungGameGo() {
+    release.countDown();
+  }
+
   @AfterAll
   static void shutdown() {
     fakeHost.shutdownNow();
@@ -102,6 +133,62 @@ class InlineLeaveDispatchIT extends PostgresIntegrationTest {
   void reset() {
     RECEIVED.clear();
     hostHealthy = true;
+    hungSession = null;
+    release = new CountDownLatch(1);
+  }
+
+  /**
+   * {@code room-lifecycle.md} §4, <em>The gRPC call is never inside the transaction</em>: a game
+   * that never answers must cost the leaver nothing and must not hold a database connection, or a
+   * handful of hostile rooms takes the pool away from every other room.
+   */
+  @Test
+  void leavingAHungGameReturnsAtOnceAndHoldsNoDatabaseConnection() {
+    Fixture hung = fixture();
+    hungSession = hung.sessionId;
+    HikariPoolMXBean pool =
+        Objects.requireNonNull(context.getBean(HikariDataSource.class).getHikariPoolMXBean());
+
+    Assertions.assertTimeoutPreemptively(
+        Duration.ofSeconds(5),
+        () -> context.getBean(RoomService.class).leave(hung.leaver, hung.roomId));
+
+    await().until(() -> RECEIVED.size() == 1);
+    await().during(Duration.ofMillis(300)).until(() -> pool.getActiveConnections() == 0);
+    assertThat(outboxRow(hung.sessionId).get("dispatched_at")).isNull();
+
+    release.countDown();
+    await().until(() -> outboxRow(hung.sessionId).get("dispatched_at") != null);
+  }
+
+  /** The sweep serves every room, so one hung game must not hold it up, nor be sent twice. */
+  @Test
+  void aHungGameDelaysNeitherTheSweepNorAnotherRoomsNotification() {
+    hostHealthy = false;
+    Fixture hung = fixture();
+    Fixture other = fixture();
+    context.getBean(RoomService.class).leave(hung.leaver, hung.roomId);
+    context.getBean(RoomService.class).leave(other.leaver, other.roomId);
+    await().until(() -> attempts(hung) == 1 && attempts(other) == 1);
+    hostHealthy = true;
+    hungSession = hung.sessionId;
+    GraceDeadlineSweepJob sweep = context.getBean(GraceDeadlineSweepJob.class);
+
+    Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5), sweep::run);
+    await().until(() -> outboxRow(other.sessionId).get("dispatched_at") != null);
+    await().until(() -> receivedFor(hung) == 1);
+    Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5), sweep::run);
+
+    assertThat(outboxRow(hung.sessionId).get("dispatched_at")).isNull();
+    assertThat(receivedFor(hung)).isEqualTo(1);
+  }
+
+  private static long attempts(Fixture f) {
+    return number(outboxRow(f.sessionId), "attempts");
+  }
+
+  private static long receivedFor(Fixture f) {
+    return RECEIVED.stream().filter(r -> r.getSessionId().equals(f.sessionId.toString())).count();
   }
 
   @Test
@@ -110,6 +197,7 @@ class InlineLeaveDispatchIT extends PostgresIntegrationTest {
 
     context.getBean(RoomService.class).leave(f.leaver, f.roomId);
 
+    await().until(() -> outboxRow(f.sessionId).get("dispatched_at") != null);
     assertThat(RECEIVED).hasSize(1);
     assertThat(RECEIVED.get(0).getSessionId()).isEqualTo(f.sessionId.toString());
     assertThat(RECEIVED.get(0).getPlayerLeft().getPlayer().getPlayerId())
@@ -126,6 +214,7 @@ class InlineLeaveDispatchIT extends PostgresIntegrationTest {
 
     context.getBean(RoomService.class).leave(f.leaver, f.roomId);
 
+    await().until(() -> attempts(f) == 1);
     Map<String, Object> failed = outboxRow(f.sessionId);
     assertThat(failed.get("dispatched_at")).isNull();
     assertThat(number(failed, "attempts")).isEqualTo(1);
@@ -135,13 +224,14 @@ class InlineLeaveDispatchIT extends PostgresIntegrationTest {
     hostHealthy = true;
     context.getBean(GraceDeadlineSweepJob.class).run();
 
+    await().until(() -> outboxRow(f.sessionId).get("dispatched_at") != null);
     assertThat(RECEIVED).hasSize(1);
     assertThat(RECEIVED.get(0).getSequence()).isEqualTo(number(failed, "sequence"));
     assertThat(outboxRow(f.sessionId).get("dispatched_at")).isNotNull();
   }
 
   private static long number(Map<String, Object> row, String column) {
-    return ((Number) java.util.Objects.requireNonNull(row.get(column))).longValue();
+    return ((Number) Objects.requireNonNull(row.get(column))).longValue();
   }
 
   private record Fixture(UUID roomId, UUID sessionId, UUID leaver) {}
