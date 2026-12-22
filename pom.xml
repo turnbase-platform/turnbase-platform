@@ -134,8 +134,9 @@
     <!--
       IMP-M11-07 (ADR-0016 R14): Boot 4.1.1 manages Tomcat 11.0.24, which the Trivy image gate
       rejects (CVE-2026-65182, CVE-2026-65905, CVE-2026-68525, all CRITICAL, fixed in 11.0.25).
+      CVE-2026-118028 (CRITICAL) affects everything up to 11.0.27, so the pin is now 11.0.30.
     -->
-    <tomcat.version>11.0.25</tomcat.version>
+    <tomcat.version>11.0.30</tomcat.version>
 
     <!-- Released 0.1.0, resolved from the producer's Pages Maven repository (ADR-0022). -->
     <turnbase-sdk.version>0.1.0</turnbase-sdk.version>
