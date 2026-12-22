@@ -19,6 +19,8 @@ data:
   TURNBASE_GAME_FRONTEND_ORIGIN_TEMPLATE: {{ .Values.origins.gameFrontendTemplate | quote }}
   TURNBASE_ARTIFACT_STORE_ENDPOINT: "http://{{ .Release.Name }}-minio:9000"
   TURNBASE_ARTIFACT_STORE_BUCKET: {{ .Values.minio.bucket | quote }}
+  # What the launcher beside each Game Host takes (gamehost-deployment.yaml).
+  TURNBASE_ORCHESTRATION_MAX_SESSIONS_PER_HOST: {{ .Values.gamehost.sandbox.maxRooms | quote }}
   # IMP-GATE-16: this chart runs the identical `local` Spring profile compose does, so profile
   # cannot be the switch between generating a JWT key set and requiring one. `true` here is what
   # makes it required — the HPA below can run more than one replica, and a self-generated key is

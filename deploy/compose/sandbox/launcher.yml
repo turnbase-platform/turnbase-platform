@@ -4,7 +4,7 @@
 # here, then run scripts/sync-sandbox-files.sh in the umbrella repository.
 #
 # It has no network and no credentials. The Game Host reaches it through one Unix socket on a shared
-# volume and has no privileges of its own. Needs Docker 28 or later (writable-cgroups).
+# volume and has no privileges of its own.
 
 services:
   game-sandbox:
@@ -29,9 +29,10 @@ services:
       # Ignored by a Docker without AppArmor (Docker Desktop). With AppArmor the profile must be
       # loaded first, or the container does not start: sudo apparmor_parser -r sandbox/apparmor
       - apparmor=turnbase-game-sandbox
-      - writable-cgroups=true
     environment:
       SANDBOX_POOL_SIZE: ${TURNBASE_SANDBOX_POOL_SIZE:-2}
+      # The most games on this host. The platform is given the same number, so it stops placing in time.
+      SANDBOX_MAX: ${TURNBASE_MAX_SESSIONS_PER_HOST:-50}
     volumes:
       - sandbox-socket:/run/turnbase-sandbox
     healthcheck:

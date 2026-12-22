@@ -34,6 +34,8 @@ profile turnbase-game-sandbox flags=(attach_disconnected,mediate_deleted) {
 
   # Exactly the mounts gVisor makes, each at its own place. SYS_ADMIN would otherwise allow mounting a
   # writable /proc or a device where the file rules below allow writing, which is a way to the host.
+  # launch.c, once at the start: the container's own cgroups, writable.
+  mount options=(rw, nosuid, nodev, noexec, relatime, remount, bind) -> /sys/fs/cgroup/,
   mount options=(rw, rslave) -> /,
   mount options=(rw, bind) / -> /run/runsc/null-netns,
   # The file server's root.
@@ -63,6 +65,7 @@ profile turnbase-game-sandbox flags=(attach_disconnected,mediate_deleted) {
   /rootfs/jre/bin/java mrix,
   /rootfs/jre/lib/** mr,
   /rootfs/jre/lib/jspawnhelper mrix,
+  /usr/local/bin/launch mrix,
   /usr/local/bin/runsc mrix,
   /usr/local/bin/gvisor-bin/* mrix,
   /{usr/,}lib{,64}/** mr,

@@ -14,7 +14,7 @@ TurnBase Platform Monolith — Spring Boot 4.1+ on Java 21, packaged by feature
 ./mvnw spotless:apply              # before opening a PR, not after CI rejects it
 ```
 
-Toolchain is pinned in `.sdkmanrc` (`21.0.2-graalce`). Enable the local fast-fail once per clone:
+Toolchain is pinned in `.sdkmanrc` (Temurin 21). Enable the local fast-fail once per clone:
 
 ```bash
 git config core.hooksPath .githooks
@@ -52,10 +52,11 @@ Modulith failure.
 `8080` serves HTTP/WebSocket/game assets; `8081` is the management port (health, readiness,
 liveness). Readiness does not depend on the Game Host — see `local-environment.md` §3.
 
-The whole stack: `make up`. To run every game in a gVisor sandbox of its own instead of Espresso
+The whole stack: `make up`. Every game runs in a gVisor sandbox of its own
 ([ADR-0023](https://github.com/turnbase-platform/turnbase/blob/master/docs/decisions/0023-every-game-in-its-own-gvisor-sandbox.md)),
-add the overlay `deploy/compose/docker-compose.sandbox.yml`; its first lines say how. `deploy/compose/sandbox/`
-holds copies from `turnbase-game-host`; do not edit them here.
+started by the `game-sandbox` service. On a Linux machine with AppArmor, load its profile once per boot, or that service
+does not start: `sudo apparmor_parser -r deploy/compose/sandbox/apparmor`. `deploy/compose/sandbox/` and
+`deploy/helm/turnbase/files/sandbox-seccomp.json` are copies from `turnbase-game-host`; do not edit them here.
 
 ## Third-party licences
 

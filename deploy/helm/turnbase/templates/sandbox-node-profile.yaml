@@ -1,0 +1,60 @@
+{{- if .Values.gamehost.sandbox.installSeccompProfile }}
+# Writes the launcher's system call filter where the kubelet reads it (gamehost-deployment.yaml). It is
+# on every node, because a node without it cannot start a Game Host. It has no access but that one
+# directory. The AppArmor profile is not installed here: loading one needs full privileges on the
+# node, so it belongs to preparing the node.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-sandbox-seccomp
+  labels:
+    {{- include "turnbase.labels" . | nindent 4 }}
+data:
+  game-sandbox.json: |
+    {{- .Files.Get "files/sandbox-seccomp.json" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .Release.Name }}-sandbox-node-profile
+  labels:
+    {{- include "turnbase.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "turnbase.selectorLabels" (dict "component" "sandbox-node-profile" "root" .) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "turnbase.selectorLabels" (dict "component" "sandbox-node-profile" "root" .) | nindent 8 }}
+      annotations:
+        # A changed filter replaces the pods, which write it again.
+        checksum/profile: {{ .Files.Get "files/sandbox-seccomp.json" | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: install
+          image: {{ .Values.gamehost.sandbox.installerImage }}
+          # Copy, then rename, so the kubelet never reads half a file.
+          command: ["sh", "-c", "cp /profile/game-sandbox.json /node/.game-sandbox.json && mv /node/.game-sandbox.json /node/game-sandbox.json && exec sleep infinity"]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: profile
+              mountPath: /profile
+              readOnly: true
+            - name: node
+              mountPath: /node
+      volumes:
+        - name: profile
+          configMap:
+            name: {{ .Release.Name }}-sandbox-seccomp
+        - name: node
+          hostPath:
+            path: {{ .Values.gamehost.sandbox.seccompDir }}/turnbase
+            type: DirectoryOrCreate
+{{- end }}

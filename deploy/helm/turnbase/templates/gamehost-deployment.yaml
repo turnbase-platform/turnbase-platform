@@ -23,6 +23,62 @@ spec:
         {{- include "turnbase.selectorLabels" (dict "component" "gamehost" "root" .) | nindent 8 }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.gamehost.terminationGracePeriodSeconds }}
+      securityContext:
+        # The Game Host's group in its image. The launcher's socket is readable and writable by its
+        # owner and this group only, and Kubernetes gives the shared directory to this group.
+        fsGroup: 999
+      initContainers:
+        # Creates one gVisor sandbox per game room (ADR-0023); the only container allowed to. The same
+        # privileges as deploy/compose/sandbox/launcher.yml, where each is explained. An init container
+        # with restartPolicy Always is a sidecar: it is ready before the Game Host starts, and it is
+        # stopped after it, so games survive the Game Host's drain period.
+        - name: game-sandbox
+          restartPolicy: Always
+          image: "{{ .Values.gamehost.sandbox.image.repository }}:{{ .Values.gamehost.sandbox.image.tag }}"
+          imagePullPolicy: {{ .Values.gamehost.sandbox.image.pullPolicy }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["SYS_ADMIN", "SYS_CHROOT", "SETUID", "SETGID"]
+            # A file on the node, below the kubelet's seccomp directory (sandbox-node-profile.yaml).
+            seccompProfile:
+              type: Localhost
+              localhostProfile: turnbase/game-sandbox.json
+            {{- if .Values.gamehost.sandbox.appArmor }}
+            appArmorProfile:
+              type: Localhost
+              localhostProfile: turnbase-game-sandbox
+            {{- end }}
+          env:
+            - name: SANDBOX_POOL_SIZE
+              value: {{ .Values.gamehost.sandbox.poolSize | quote }}
+            - name: SANDBOX_MAX
+              value: {{ .Values.gamehost.sandbox.maxRooms | quote }}
+          volumeMounts:
+            - name: sandbox-socket
+              mountPath: /run/turnbase-sandbox
+            - name: sandbox-runsc
+              mountPath: /run/runsc
+            - name: sandbox-bundles
+              mountPath: /run/bundles
+            - name: sandbox-tmp
+              mountPath: /tmp
+          # The image has no shell; the check starts a small JVM, so it is frequent only while starting.
+          startupProbe:
+            exec:
+              command: &launcherCheck ["/rootfs/jre/bin/java", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Xmx16m", "-cp", "/opt/launcher/classes", "io.turnbase.gamehost.launcher.LauncherCheck"]
+            periodSeconds: 2
+            timeoutSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command: *launcherCheck
+            periodSeconds: 60
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.gamehost.sandbox.resources | nindent 12 }}
       containers:
         - name: gamehost
           image: "{{ .Values.gamehost.image.repository }}:{{ .Values.gamehost.image.tag }}"
@@ -48,6 +104,9 @@ spec:
             {{- with .Values.gamehost.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          volumeMounts:
+            - name: sandbox-socket
+              mountPath: /run/turnbase-sandbox
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
@@ -64,3 +123,9 @@ spec:
             failureThreshold: 6
           resources:
             {{- toYaml .Values.gamehost.resources | nindent 12 }}
+      volumes:
+        {{- range list "socket" "runsc" "bundles" "tmp" }}
+        - name: sandbox-{{ . }}
+          emptyDir:
+            medium: Memory
+        {{- end }}

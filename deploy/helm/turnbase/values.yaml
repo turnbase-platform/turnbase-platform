@@ -79,6 +79,29 @@ gamehost:
   # Seconds between SIGTERM and SIGKILL: the drain period (TURNBASE_GAMEHOST_DRAIN_PERIOD, 30s) plus the
   # gRPC server's wait for calls in flight.
   terminationGracePeriodSeconds: 90
+  # The launcher beside each Game Host: one gVisor sandbox per game room (ADR-0023). The nodes need
+  # an x86-64 processor and cgroup v2, and Kubernetes 1.33 or later.
+  sandbox:
+    image:
+      repository: turnbase/game-sandbox
+      tag: dev
+      pullPolicy: IfNotPresent
+    # The most games on one Game Host. The platform gets the same number, so it stops placing in time.
+    maxRooms: 50
+    # Sandboxes kept booted for the next rooms, on top of maxRooms.
+    poolSize: 2
+    # The sandboxes run inside this container, so its limits cover all of them: about 50 MB for each quiet
+    # game and at most 384 MB for each (local-environment.md §7.9).
+    resources: {}
+    # AppArmor confines the launcher itself. Keep it on wherever the nodes have AppArmor, and load
+    # deploy/compose/sandbox/apparmor on each (`apparmor_parser -r`) before installing: a pod whose
+    # profile is missing does not start. Off only for nodes whose kernel has no AppArmor.
+    appArmor: true
+    # Install the launcher's system call filter on every node with a DaemonSet. Without it the file
+    # must be there already, as <seccompDir>/turnbase/game-sandbox.json.
+    installSeccompProfile: true
+    seccompDir: /var/lib/kubelet/seccomp
+    installerImage: busybox:1.37
   # KEDA ScaledObject (load-testing-phase-b.md 5.3; requires KEDA, installed by loadtest/install.sh). It scales on
   # the Platform's gauges over the registry: sessions against the per-host cap, and the highest heap percentage.
   # With it on, the Deployment omits `replicas` (KEDA's HPA owns it).

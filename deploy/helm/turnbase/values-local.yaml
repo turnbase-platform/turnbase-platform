@@ -13,6 +13,11 @@ platform:
 gamehost:
   image:
     pullPolicy: Never
+  sandbox:
+    image:
+      pullPolicy: Never
+    # Docker Desktop's kernel has no AppArmor.
+    appArmor: false
 frontend:
   image:
     pullPolicy: Never

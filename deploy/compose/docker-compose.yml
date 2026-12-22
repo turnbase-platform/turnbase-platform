@@ -5,7 +5,11 @@
 # has no `build:` block: turnbase-game-host is a sibling submodule and ADR-0012 requires every
 # component repo to stay independently usable without the root, so this repo never reads a path
 # outside itself. Build it separately first:
+#   (cd ../../../turnbase-game-host && ./mvnw package)
 #   docker build -t turnbase/game-host:dev ../../../turnbase-game-host
+#   docker build -f ../../../turnbase-game-host/sandbox/Dockerfile \
+#     -t turnbase/game-sandbox:dev ../../../turnbase-game-host
+#   sudo apparmor_parser -r sandbox/apparmor    # only where Docker uses AppArmor (most Linux servers)
 # `frontend` is the same shape — turnbase-frontend is a sibling submodule:
 #   docker build -t turnbase/frontend:dev ../../../turnbase-frontend
 #
@@ -140,6 +144,9 @@ services:
       # agree, and the platform's own defaults are these same values.
       TURNBASE_PLATFORM_ORIGIN: ${TURNBASE_PLATFORM_ORIGIN:-http://turnbase.localhost:8080}
       TURNBASE_GAME_FRONTEND_ORIGIN_TEMPLATE: ${TURNBASE_GAME_FRONTEND_ORIGIN_TEMPLATE:-http://{gameId}.games.localhost:8080}
+      # The launcher below takes this many games (SANDBOX_MAX); one number for both, so a host is never
+      # chosen for a game it has no sandbox for.
+      TURNBASE_ORCHESTRATION_MAX_SESSIONS_PER_HOST: ${TURNBASE_MAX_SESSIONS_PER_HOST:-50}
       TURNBASE_ADMIN_USERNAME: ${TURNBASE_ADMIN_USERNAME:?TURNBASE_ADMIN_USERNAME is required}
       TURNBASE_ADMIN_PASSWORD: ${TURNBASE_ADMIN_PASSWORD:?TURNBASE_ADMIN_PASSWORD is required}
       # secrets-and-configuration.md §5: absent by default, and the platform starts anyway — no
@@ -180,13 +187,21 @@ services:
     ports:
       - "8080:8080"
 
+  # Creates one gVisor sandbox per game room (ADR-0023), and is the only container allowed to. What it
+  # may do is in sandbox/, a copy of turnbase-game-host's sandbox/: change it there, then run
+  # scripts/sync-sandbox-files.sh in the turnbase repository.
+  game-sandbox:
+    extends:
+      file: sandbox/launcher.yml
+      service: game-sandbox
+
   # No `build:` block — see the header note. Build turnbase/game-host:dev separately first.
   gamehost:
     image: turnbase/game-host:dev
-    # The Game Host exits (code 70) when a guest boot wedges (ADR-0018); only a supervisor can
-    # bring it back. `unless-stopped`, so `docker compose stop` still stops it.
     restart: unless-stopped
     depends_on:
+      game-sandbox:
+        condition: service_healthy
       redis:
         condition: service_healthy
       minio-init:
@@ -211,6 +226,8 @@ services:
     ports:
       - "127.0.0.1:8082:8081"
       - "127.0.0.1:9090:9090"
+    volumes:
+      - sandbox-socket:/run/turnbase-sandbox
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8081/actuator/health"]
       interval: 5s
@@ -222,3 +239,4 @@ volumes:
   postgres-data:
   redis-data:
   minio-data:
+  sandbox-socket:

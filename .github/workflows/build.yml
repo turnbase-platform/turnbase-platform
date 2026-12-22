@@ -28,16 +28,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up GraalVM CE 21
-        # NOT actions/setup-java: it has no graalvm-community distribution and fails with
-        # "No supported distribution was found for input graalvm-community". Matches the
-        # .sdkmanrc pin, so CI and a developer's shell run the same JDK.
-        uses: graalvm/setup-graalvm@v1
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
         with:
-          distribution: graalvm-community
+          distribution: temurin
           java-version: '21'
           cache: maven
-          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify
         # Spotless runs at validate, Error Prone and NullAway during compile, the Modulith
@@ -153,27 +149,26 @@ jobs:
           path: turnbase-frontend
 
       - name: Free disk space
-        # Three Maven builds and three images (platform, game-host,
-        # frontend) plus the compose stack on top of a runner that ships several multi-GB
+        # Two Maven builds and four images (platform, game-host,
+        # game-sandbox, frontend) plus the compose stack on top of a runner that ships several multi-GB
         # toolchains this job never uses. Same step turnbase-game-host's own build.yml carries
         # for the same reason. `|| true`: not every path exists on every runner image.
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
 
-      - name: Set up GraalVM CE 21
+      - name: Set up Java 21
         # turnbase-game-host's own Dockerfile expects target/turnbase-game-host-*.jar to
         # already exist (it packages, it does not build) — this job builds it from the
         # sibling checkout above before e2e-smoke.sh runs `docker build` against it.
-        uses: graalvm/setup-graalvm@v1
+        uses: actions/setup-java@v5
         with:
-          distribution: graalvm-community
+          distribution: temurin
           java-version: '21'
           cache: maven
-          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build turnbase-game-host
         # -DskipTests: turnbase-game-host's own CI (its own repo) already runs its full
-        # verify; this job only needs the jar Dockerfile:25's COPY expects.
+        # verify; this job only needs the jars its two Dockerfiles copy.
         working-directory: turnbase-game-host
         run: ./mvnw --batch-mode --no-transfer-progress package -DskipTests
 
@@ -185,6 +180,11 @@ jobs:
         # `COPY target/turnbase-platform-*.jar app.jar` with `lstat /target: no such file or
         # directory`, since nothing here has ever produced that jar.
         run: ./mvnw --batch-mode --no-transfer-progress package -DskipTests
+
+      - name: Load the launcher's AppArmor profile
+        # The runner has AppArmor, and the game-sandbox service names this profile: without it
+        # that container does not start (ADR-0023).
+        run: sudo apparmor_parser -r deploy/compose/sandbox/apparmor
 
       - name: Run the e2e smoke test
         env:

@@ -133,7 +133,7 @@ turnbase:
     dispatch-deadline: ${TURNBASE_ORCHESTRATION_DISPATCH_DEADLINE:35s}
     host-wait: ${TURNBASE_ORCHESTRATION_HOST_WAIT:40s}
     quarantine-ttl: ${TURNBASE_ORCHESTRATION_QUARANTINE_TTL:60s}
-    max-sessions-per-host: ${TURNBASE_ORCHESTRATION_MAX_SESSIONS_PER_HOST:100}
+    max-sessions-per-host: ${TURNBASE_ORCHESTRATION_MAX_SESSIONS_PER_HOST:50}
     warm-hosts: ${TURNBASE_ORCHESTRATION_WARM_HOSTS:2}
   jobs:
     deadline-sweep:

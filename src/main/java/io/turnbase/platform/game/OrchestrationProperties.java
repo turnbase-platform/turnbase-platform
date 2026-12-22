@@ -20,7 +20,7 @@ public record OrchestrationProperties(
     Duration dispatchDeadline,
     @DefaultValue("40s") Duration hostWait,
     @DefaultValue("60s") Duration quarantineTtl,
-    @DefaultValue("100") int maxSessionsPerHost,
+    @DefaultValue("50") int maxSessionsPerHost,
     @DefaultValue("2") int warmHosts) {
 
   public OrchestrationProperties {

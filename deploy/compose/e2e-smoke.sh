@@ -37,6 +37,8 @@ ENV
 
 echo "Building turnbase/game-host:dev from ${GAME_HOST_DIR}..."
 docker build -t turnbase/game-host:dev "${GAME_HOST_DIR}"
+echo "Building turnbase/game-sandbox:dev from ${GAME_HOST_DIR}..."
+docker build -f "${GAME_HOST_DIR}/sandbox/Dockerfile" -t turnbase/game-sandbox:dev "${GAME_HOST_DIR}"
 echo "Building turnbase/frontend:dev from ${FRONTEND_DIR}..."
 docker build -t turnbase/frontend:dev "${FRONTEND_DIR}"
 

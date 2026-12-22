@@ -1,4 +1,4 @@
-# Platform Monolith — plain Java 21, no Truffle/Espresso (that's turnbase-game-host only).
+# Platform Monolith — plain Java 21.
 #
 # Single-stage: the jar is built by `./mvnw verify`/`package` before `docker build` runs (CI
 # runs both in the same job), not inside the image. Building here too would mean resolving

@@ -231,15 +231,15 @@ class GameHostRegistryServerIT extends PostgresIntegrationTest {
     registry.quarantine("cap-q");
 
     // Warm cap-a is the only warm host (warm-hosts is 2): the cold cap-b is warmed first.
-    registry.heartbeat("cap-a", 99, 1, 0);
+    registry.heartbeat("cap-a", 49, 1, 0);
     assertThat(registry.selectHost("game", "1.0.0")).contains("cap-b");
 
-    // The warm host reaches the cap (default 100): the cold one takes the session.
-    registry.heartbeat("cap-a", 100, 1, 0);
+    // The warm host reaches the cap (default 50): the cold one takes the session.
+    registry.heartbeat("cap-a", 50, 1, 0);
     assertThat(registry.selectHost("game", "1.0.0")).contains("cap-b");
 
     // Every routable host at the cap (the quarantined one is idle but skipped).
-    registry.heartbeat("cap-b", 100, 1, 0);
+    registry.heartbeat("cap-b", 50, 1, 0);
     assertThat(registry.selectHost("game", "1.0.0")).isEqualTo(Optional.empty());
 
     for (String id : List.of("cap-a", "cap-b", "cap-q")) {
@@ -261,7 +261,7 @@ class GameHostRegistryServerIT extends PostgresIntegrationTest {
     assertThat(meters.get("turnbase.gamehost.live").gauge().value()).isEqualTo(2);
     assertThat(meters.get("turnbase.gamehost.sessions.active").gauge().value()).isEqualTo(40);
     assertThat(meters.get("turnbase.gamehost.sessions.utilization").gauge().value())
-        .isEqualTo(40.0 / 200);
+        .isEqualTo(40.0 / 100);
     assertThat(meters.get("turnbase.gamehost.memory.max.percent").gauge().value()).isEqualTo(60);
 
     registry.heartbeat("dr-a", 30, 1, 40, true);
@@ -273,7 +273,7 @@ class GameHostRegistryServerIT extends PostgresIntegrationTest {
     assertThat(meters.get("turnbase.gamehost.live").gauge().value()).isEqualTo(1);
     // the draining host's sessions leave the numerator as well as the capacity
     assertThat(meters.get("turnbase.gamehost.sessions.utilization").gauge().value())
-        .isEqualTo(10.0 / 100);
+        .isEqualTo(10.0 / 50);
 
     registry.deregister("dr-a");
     registry.deregister("dr-b");
