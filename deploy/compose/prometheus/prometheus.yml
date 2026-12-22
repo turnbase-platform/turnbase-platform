@@ -20,3 +20,6 @@ scrape_configs:
   - job_name: gamehost
     metrics_path: /actuator/prometheus
     static_configs: [{ targets: ["gamehost:8081"] }]
+  # What promtail counts from logs: why each game sandbox ended (promtail-config.yaml).
+  - job_name: promtail
+    static_configs: [{ targets: ["promtail:9080"] }]

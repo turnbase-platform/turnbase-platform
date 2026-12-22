@@ -29,3 +29,22 @@ scrape_configs:
       - labels:
           level:
           service:
+      # The sandbox launcher has no network on purpose, so nothing can scrape it: why each sandbox
+      # ended is counted here, from its log. A series is dropped five minutes after its last event,
+      # so in rules.yml the mere presence of a bad reason means "recently".
+      - match:
+          selector: '{container=~".*game-sandbox.*"}'
+          stages:
+            - regex:
+                expression: 'sandbox-launcher sandbox ended id=\S+ reason=(?P<sandbox_end>[a-z0-9-]+)$'
+            - labels:
+                sandbox_end:
+            - metrics:
+                sandbox_ended_total:
+                  type: Counter
+                  description: Sandboxes that ended, by the reason the launcher saw
+                  source: sandbox_end
+                  prefix: turnbase_launcher_
+                  max_idle_duration: 5m
+                  config:
+                    action: inc

@@ -1,0 +1,47 @@
+# Runs every game in a gVisor sandbox of its own instead of Espresso (prototype). Not standalone:
+#   docker build -f ../../../turnbase-game-host/sandbox/Dockerfile \
+#     -t turnbase/game-sandbox:dev ../../../turnbase-game-host
+#   docker compose -f docker-compose.yml -f docker-compose.sandbox.yml up -d
+#
+# `game-sandbox` is the only container allowed to create sandboxes. It has no network and no
+# credentials; the Game Host reaches it through one Unix socket on a shared volume and has no
+# privileges of its own.
+
+services:
+  game-sandbox:
+    image: turnbase/game-sandbox:dev
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /run/runsc
+      - /run/bundles
+      - /tmp
+    cap_drop: [ALL]
+    # What gVisor needs to build a sandbox. The sandboxed game itself gets none of these.
+    cap_add: [SYS_ADMIN, SYS_CHROOT, SETUID, SETGID, SETPCAP, SYS_PTRACE]
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - writable-cgroups=true
+    environment:
+      SANDBOX_POOL_SIZE: ${TURNBASE_SANDBOX_POOL_SIZE:-2}
+    volumes:
+      - sandbox-socket:/run/turnbase-sandbox
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/turnbase-sandbox/launcher.sock"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  gamehost:
+    depends_on:
+      game-sandbox:
+        condition: service_healthy
+    environment:
+      TURNBASE_GAMEHOST_RUNTIME: sandbox
+    volumes:
+      - sandbox-socket:/run/turnbase-sandbox
+
+volumes:
+  sandbox-socket:
