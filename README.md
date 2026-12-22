@@ -52,6 +52,10 @@ Modulith failure.
 `8080` serves HTTP/WebSocket/game assets; `8081` is the management port (health, readiness,
 liveness). Readiness does not depend on the Game Host — see `local-environment.md` §3.
 
+The whole stack: `make up`. To run every game in a gVisor sandbox of its own instead of Espresso
+([ADR-0023](https://github.com/turnbase-platform/turnbase/blob/master/docs/decisions/0023-every-game-in-its-own-gvisor-sandbox.md)),
+add the overlay `deploy/compose/docker-compose.sandbox.yml`; its first lines say how.
+
 ## Third-party licences
 
 What this repository distributes is audited for its dependencies' licences (allowed families:

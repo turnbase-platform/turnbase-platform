@@ -1,4 +1,6 @@
-# Runs every game in a gVisor sandbox of its own instead of Espresso (prototype). Not standalone:
+# Runs every game in a gVisor sandbox of its own instead of Espresso (ADR-0023). Optional until
+# IMP-M22-07 makes it the default. Needs Docker 28 or later (writable-cgroups). Not standalone:
+#   (cd ../../../turnbase-game-host && ./mvnw package)
 #   docker build -f ../../../turnbase-game-host/sandbox/Dockerfile \
 #     -t turnbase/game-sandbox:dev ../../../turnbase-game-host
 #   docker compose -f docker-compose.yml -f docker-compose.sandbox.yml up -d
