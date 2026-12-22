@@ -53,6 +53,11 @@ public class GameInputService {
     RETRY_LIMIT_REACHED,
     /** Infrastructure failure; re-dispatch the <em>same</em> sequence later. */
     RETRY,
+    /**
+     * A later sequence was applied first and this one never was (the host answered {@code
+     * OUT_OF_RANGE}); re-dispatch under a <em>new</em> sequence.
+     */
+    OVERTAKEN,
     /** The host has no such session and no Redis state. */
     SESSION_NOT_FOUND,
     /** The session cannot be served at all (context could not load, message too large). */
@@ -64,6 +69,9 @@ public class GameInputService {
    * the acting player is told ({@code ACTION_REJECTED}); never the failure message.
    */
   public record Result(Outcome outcome, @Nullable String failureKind) {}
+
+  /** How often one input may be overtaken before it is given up, or left to the sweep. */
+  public static final int MAX_OVERTAKEN = 3;
 
   private final HostRegistry registry;
   private final GameHostChannels channels;
@@ -120,17 +128,26 @@ public class GameInputService {
    * this pod, which is why a pod-local lock suffices here. The lock only keeps the pair together;
    * the order of a session's actions, and the bound on how many wait, are the caller's lane. Blocks
    * for as long as the game takes, so never call it from a thread other rooms need.
+   *
+   * <p>A {@code player_left} comes from the outbox, possibly on another instance, and can still
+   * overtake an action. The host says so, and the action goes out again under a new sequence.
    */
   public Result submitAction(UUID sessionId, ActionInput action) {
     ReentrantLock lock = submitLocks.retain(sessionId);
     lock.lock();
     try {
-      return processDetailed(
-          ProcessInputRequest.newBuilder()
-              .setSessionId(sessionId.toString())
-              .setSequence(allocateSequence(sessionId))
-              .setAction(action)
-              .build());
+      Result result;
+      int overtaken = 0;
+      do {
+        result =
+            processDetailed(
+                ProcessInputRequest.newBuilder()
+                    .setSessionId(sessionId.toString())
+                    .setSequence(allocateSequence(sessionId))
+                    .setAction(action)
+                    .build());
+      } while (result.outcome() == Outcome.OVERTAKEN && ++overtaken < MAX_OVERTAKEN);
+      return result;
     } finally {
       lock.unlock();
       submitLocks.release(sessionId);
@@ -338,6 +355,7 @@ public class GameInputService {
     log.warn("ProcessInput sessionId={} failed with {}", sessionId, code);
     return switch (code) {
       case NOT_FOUND -> Outcome.SESSION_NOT_FOUND;
+      case OUT_OF_RANGE -> Outcome.OVERTAKEN;
       case FAILED_PRECONDITION, RESOURCE_EXHAUSTED -> Outcome.SESSION_FAILED;
       case UNAVAILABLE -> {
         channels.discard(address);

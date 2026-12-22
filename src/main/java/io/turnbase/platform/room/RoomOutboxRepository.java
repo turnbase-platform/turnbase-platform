@@ -90,12 +90,16 @@ class RoomOutboxRepository {
   }
 
   /**
-   * Allocates the row's {@code sequence} once, per {@code data-model.md} §4.2 — never re-rolled.
+   * Gives the row {@code sequence} if it still has {@code previous}, and returns what it has now
+   * ({@code data-model.md} §4.2). {@code previous} is null for the first allocation; a later one
+   * replaces only a sequence the Game Host has answered {@code OUT_OF_RANGE} for.
    */
-  long allocateOutboxSequence(long outboxRowId, long sequence) {
+  long allocateOutboxSequence(long outboxRowId, @Nullable Long previous, long sequence) {
     jdbcClient
         .sql(
-            "update game_input_outbox set sequence = :sequence where id = :id and sequence is null")
+            "update game_input_outbox set sequence = :sequence"
+                + " where id = :id and sequence is not distinct from cast(:previous as bigint)")
+        .param("previous", previous)
         .param("sequence", sequence)
         .param("id", outboxRowId)
         .update();

@@ -39,25 +39,27 @@ class GameInputDispatcherImpl implements GameInputDispatcher {
   }
 
   @Override
-  public boolean dispatch(long outboxRowId, UUID sessionId, long sequence, String payloadJson) {
+  public Delivery dispatch(long outboxRowId, UUID sessionId, long sequence, String payloadJson) {
     ProcessInputRequest request;
     try {
       request = toRequest(sessionId, sequence, payloadJson);
     } catch (Exception e) {
       log.error("outbox row {} has an unreadable payload; dropping", outboxRowId, e);
-      return true;
+      return Delivery.DONE;
     }
     GameInputService.Outcome outcome = inputs.process(request);
     return switch (outcome) {
-      case DELIVERED, REJECTED -> true;
+      case DELIVERED, REJECTED -> Delivery.DONE;
       case RETRY_LIMIT_REACHED -> {
         // Already detached to Lobby by GameInputService; the input itself is spent.
         log.error("sessionId={} reached the retry limit on outbox row {}", sessionId, outboxRowId);
-        yield true;
+        yield Delivery.DONE;
       }
       // Terminal only while a room still claims the session (data-model.md §4.2).
-      case SESSION_NOT_FOUND -> !repository.sessionAttached(sessionId);
-      case RETRY, SESSION_FAILED -> false;
+      case SESSION_NOT_FOUND ->
+          repository.sessionAttached(sessionId) ? Delivery.RETRY : Delivery.DONE;
+      case OVERTAKEN -> Delivery.OVERTAKEN;
+      case RETRY, SESSION_FAILED -> Delivery.RETRY;
     };
   }
 

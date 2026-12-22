@@ -9,14 +9,22 @@ import java.util.UUID;
  */
 interface GameInputDispatcher {
 
-  /** A fresh per-session sequence, allocated once per outbox row and then reused on every retry. */
+  /** What the drain does with the row after an attempt. */
+  enum Delivery {
+    /** No further attempt: delivered, rejected by the game, or the session left its room. */
+    DONE,
+    /** Failed; the row stays and the <em>same</em> sequence is sent again. */
+    RETRY,
+    /** Never applied, and never will be under this sequence: it needs a new one. */
+    OVERTAKEN
+  }
+
+  /** A fresh per-session sequence, kept on the row and reused on every retry. */
   long allocateSequence(UUID sessionId);
 
   /**
-   * @return {@code true} when the row needs no further attempt ({@code dispatched_at} may be
-   *     stamped): delivered, rejected by the game, or the session already retired from its room;
-   *     {@code false} on any failure, which the caller records as an attempt and leaves for retry —
-   *     never thrown, matching {@code terminateAndCleanup}'s own "never throw to the caller" rule.
+   * Failures are returned, never thrown, matching {@code terminateAndCleanup}'s own "never throw to
+   * the caller" rule.
    */
-  boolean dispatch(long outboxRowId, UUID sessionId, long sequence, String payloadJson);
+  Delivery dispatch(long outboxRowId, UUID sessionId, long sequence, String payloadJson);
 }

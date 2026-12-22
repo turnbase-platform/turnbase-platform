@@ -1,6 +1,7 @@
 package io.turnbase.platform.room;
 
 import io.opentelemetry.context.Context;
+import io.turnbase.platform.game.GameInputService;
 import jakarta.annotation.PreDestroy;
 import java.util.Map;
 import java.util.UUID;
@@ -11,6 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -22,8 +24,9 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * Delivers {@code game_input_outbox} rows ({@code data-model.md} §4.2): the sweep's duty 4 asks for
  * every session with pending rows, and {@link #onPlayerLeftQueued} asks right after the transaction
  * that wrote a {@code player_left} row commits (IMP-M9-05, CA-05). Both paths follow the same rules
- * — the sequence is allocated once and reused, {@code dispatched_at} is stamped on ACK only, and a
- * failure records {@code attempts}/{@code last_error} and leaves the row for the sweep.
+ * — the sequence is kept and reused until the host says it was overtaken, {@code dispatched_at} is
+ * stamped on ACK only, and a failure records {@code attempts}/{@code last_error} and leaves the row
+ * for the sweep.
  *
  * <p>The game is untrusted and may take the whole dispatch deadline to answer, so neither caller
  * waits for it. An {@code AFTER_COMMIT} listener still holds the committed transaction's connection
@@ -117,26 +120,34 @@ class GameInputOutbox {
   }
 
   private void drainOne(RoomRecords.OutboxRow row) {
-    // data-model.md §4.2: allocated once from the session's `seq:` counter, persisted, reused on
-    // every retry.
-    long sequence =
-        row.sequence() != null
-            ? row.sequence()
-            : repository.allocateOutboxSequence(
-                row.id(), dispatcher.allocateSequence(row.sessionId()));
-    boolean delivered;
+    // data-model.md §4.2: allocated from the session's `seq:` counter, persisted, reused on every
+    // retry, and replaced only once the host has said it was never applied.
+    long sequence = row.sequence() != null ? row.sequence() : allocate(row, null);
+    GameInputDispatcher.Delivery delivery;
     try {
-      delivered = dispatcher.dispatch(row.id(), row.sessionId(), sequence, row.payloadJson());
+      delivery = dispatcher.dispatch(row.id(), row.sessionId(), sequence, row.payloadJson());
+      for (int overtaken = 1;
+          delivery == GameInputDispatcher.Delivery.OVERTAKEN
+              && overtaken < GameInputService.MAX_OVERTAKEN;
+          overtaken++) {
+        sequence = allocate(row, sequence);
+        delivery = dispatcher.dispatch(row.id(), row.sessionId(), sequence, row.payloadJson());
+      }
     } catch (RuntimeException e) {
       log.warn("outbox row {} dispatch threw", row.id(), e);
       repository.recordOutboxAttemptFailure(
           row.id(), e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
       return;
     }
-    if (delivered) {
+    if (delivery == GameInputDispatcher.Delivery.DONE) {
       repository.markOutboxDispatched(row.id());
     } else {
-      repository.recordOutboxAttemptFailure(row.id(), "dispatch reported failure");
+      repository.recordOutboxAttemptFailure(row.id(), "dispatch reported " + delivery);
     }
+  }
+
+  private long allocate(RoomRecords.OutboxRow row, @Nullable Long previous) {
+    return repository.allocateOutboxSequence(
+        row.id(), previous, dispatcher.allocateSequence(row.sessionId()));
   }
 }

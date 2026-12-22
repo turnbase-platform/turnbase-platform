@@ -9,6 +9,7 @@ import io.grpc.Server;
 import io.grpc.Status;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.stub.StreamObserver;
+import io.turnbase.grpc.gamehost.v1.ActionInput;
 import io.turnbase.grpc.gamehost.v1.GameHostServiceGrpc;
 import io.turnbase.grpc.gamehost.v1.ProcessInputRequest;
 import io.turnbase.grpc.gamehost.v1.ProcessInputResponse;
@@ -17,12 +18,14 @@ import io.turnbase.grpc.gamehost.v1.ProcessStatus;
 import io.turnbase.platform.PostgresIntegrationTest;
 import io.turnbase.platform.SharedApplication;
 import io.turnbase.platform.UsesSharedApplication;
+import io.turnbase.platform.game.GameInputService;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -48,6 +51,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 class InlineLeaveDispatchIT extends PostgresIntegrationTest {
 
   private static final List<ProcessInputRequest> RECEIVED = new CopyOnWriteArrayList<>();
+  private static final Map<String, Long> LAST_APPLIED = new ConcurrentHashMap<>();
   private static volatile boolean hostHealthy = true;
 
   /** While set, the fake host answers this session only once the latch opens: a hung game. */
@@ -72,6 +76,13 @@ class InlineLeaveDispatchIT extends PostgresIntegrationTest {
                       out.onError(Status.UNAVAILABLE.asRuntimeException());
                       return;
                     }
+                    // As the Game Host answers: what a later input overtook was never applied.
+                    Long last = LAST_APPLIED.get(request.getSessionId());
+                    if (last != null && request.getSequence() < last) {
+                      out.onError(Status.OUT_OF_RANGE.asRuntimeException());
+                      return;
+                    }
+                    LAST_APPLIED.put(request.getSessionId(), request.getSequence());
                     RECEIVED.add(request);
                     if (request.getSessionId().equals(String.valueOf(hungSession))) {
                       awaitRelease();
@@ -228,6 +239,45 @@ class InlineLeaveDispatchIT extends PostgresIntegrationTest {
     assertThat(RECEIVED).hasSize(1);
     assertThat(RECEIVED.get(0).getSequence()).isEqualTo(number(failed, "sequence"));
     assertThat(outboxRow(f.sessionId).get("dispatched_at")).isNotNull();
+  }
+
+  /** The game must learn that the player left, although a move got through first (IMP-M22-11). */
+  @Test
+  void aLeaveThatAMoveOvertookReachesTheGameExactlyOnce() {
+    hostHealthy = false;
+    Fixture f = fixture();
+    context.getBean(RoomService.class).leave(f.leaver, f.roomId);
+    await().until(() -> attempts(f) == 1);
+
+    hostHealthy = true;
+    GameInputService.Result move =
+        context
+            .getBean(GameInputService.class)
+            .submitAction(f.sessionId, ActionInput.getDefaultInstance());
+    assertThat(move.outcome()).isEqualTo(GameInputService.Outcome.DELIVERED);
+    context.getBean(GraceDeadlineSweepJob.class).run();
+    await().until(() -> outboxRow(f.sessionId).get("dispatched_at") != null);
+    context.getBean(GraceDeadlineSweepJob.class).run();
+
+    assertThat(RECEIVED).filteredOn(ProcessInputRequest::hasPlayerLeft).hasSize(1);
+    assertThat(RECEIVED).filteredOn(ProcessInputRequest::hasAction).hasSize(1);
+    assertThat(RECEIVED.getLast().getSequence())
+        .isEqualTo(number(outboxRow(f.sessionId), "sequence"));
+  }
+
+  /** The other way round: the move takes its number first and the leave arrives before it. */
+  @Test
+  void aMoveThatALeaveOvertookIsSentAgainUnderANewSequence() {
+    Fixture f = fixture();
+    LAST_APPLIED.put(f.sessionId.toString(), 2L);
+
+    GameInputService.Result move =
+        context
+            .getBean(GameInputService.class)
+            .submitAction(f.sessionId, ActionInput.getDefaultInstance());
+
+    assertThat(move.outcome()).isEqualTo(GameInputService.Outcome.DELIVERED);
+    assertThat(RECEIVED).hasSize(1);
   }
 
   private static long number(Map<String, Object> row, String column) {
