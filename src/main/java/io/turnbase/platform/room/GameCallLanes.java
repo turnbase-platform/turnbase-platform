@@ -20,9 +20,10 @@ import org.slf4j.MDC;
 import org.springframework.stereotype.Component;
 
 /**
- * Runs the calls players make into their game ({@code game-sandbox.md} §6 <em>Slow rooms</em>,
- * IMP-M22-09). A game is untrusted and may take the whole call limit to answer, so the thread that
- * read the player's frame never waits for it: that thread is shared with every other room.
+ * Runs the calls players make into their game, and what waits for such a call ({@code
+ * game-sandbox.md} §6 <em>Slow rooms</em>, IMP-M22-09, IMP-M22-10). A game is untrusted and may
+ * take the whole call limit to answer, so the thread that read the player's frame never waits for
+ * it: that thread is shared with every other room.
  *
  * <p>Each session has one lane per {@link Kind}. A lane runs its calls one at a time in the order
  * they were submitted, on a virtual thread that exists only while there is something to run, so a
@@ -43,6 +44,9 @@ class GameCallLanes {
 
   static final int MAX_WAITING_STARTS = 2;
 
+  /** Room commands and chat of everybody in the room; at 8 KB each, 512 KB for a room. */
+  static final int MAX_WAITING_COMMANDS = 64;
+
   private static final long SHUTDOWN_GRACE_SECONDS = 2;
 
   enum Kind {
@@ -51,7 +55,9 @@ class GameCallLanes {
     /** {@code REQUEST_GAME_SYNC}, keyed by session. */
     SYNC(MAX_WAITING_SYNCS),
     /** {@code START_GAME}, keyed by room: there is no session yet. */
-    START(MAX_WAITING_STARTS);
+    START(MAX_WAITING_STARTS),
+    /** Everything else that needs the room's lock, keyed by room. Use {@link RoomLane}. */
+    ROOM(MAX_WAITING_COMMANDS);
 
     private final int maxWaiting;
 
@@ -73,6 +79,15 @@ class GameCallLanes {
    * is shutting down: the call will not run, and telling the player is the caller's to do.
    */
   boolean submit(Kind kind, UUID id, Runnable call) {
+    return submit(kind, id, call, kind.maxWaiting);
+  }
+
+  /** {@link #submit} without a bound; {@code false} only if the instance is shutting down. */
+  boolean submitUnbounded(Kind kind, UUID id, Runnable call) {
+    return submit(kind, id, call, Integer.MAX_VALUE);
+  }
+
+  private boolean submit(Kind kind, UUID id, Runnable call, int maxWaiting) {
     Lane lane = new Lane(kind, id);
     Runnable traced = withCallersContext(call);
     AtomicReference<Placement> placement = new AtomicReference<>(Placement.REFUSED);
@@ -83,7 +98,7 @@ class GameCallLanes {
             placement.set(Placement.FIRST);
             return new ArrayDeque<>();
           }
-          if (queue.size() < kind.maxWaiting) {
+          if (queue.size() < maxWaiting) {
             placement.set(Placement.WAITING);
             queue.add(traced);
           }

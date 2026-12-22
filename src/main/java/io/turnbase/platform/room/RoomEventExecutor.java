@@ -41,12 +41,18 @@ class RoomEventExecutor {
    * {@code RoomOwnershipService}'s own retry budget (a few hundred milliseconds) times a safety
    * margin, not a measurement.
    */
-  private static final long LOCK_TIMEOUT_MS = 2_000;
+  static final long LOCK_TIMEOUT_MS = 2_000;
+
+  /**
+   * How long {@link #executePatiently} waits. Nothing holds a room's lock this long: a game's start
+   * is the longest holder, and its call has a deadline well below it.
+   */
+  private static final long PATIENT_LOCK_TIMEOUT_MS = 300_000;
 
   /**
    * {@code room-lifecycle.md} §2.1's paired "statement timeout" — bounds how long one mutation can
-   * hold the room lock so a stalled database degrades one room's throughput rather than exhausting
-   * every inbound STOMP thread behind it. Also unspecified by any document; a reasoned default.
+   * hold the room lock, so a stalled database cannot hold it for good. Also unspecified by any
+   * document; a reasoned default.
    */
   private static final int STATEMENT_TIMEOUT_SECONDS = 5;
 
@@ -82,7 +88,20 @@ class RoomEventExecutor {
    * gets wrong.
    */
   <T> T execute(UUID roomId, RoomMutation<T> mutation) {
-    ReentrantLock lock = acquireLock(roomId);
+    return execute(roomId, LOCK_TIMEOUT_MS, mutation);
+  }
+
+  /**
+   * {@link #execute} for a change that has already happened and that nobody would send again: a
+   * socket that opened or closed while a game was starting. Only for a thread that may wait, such
+   * as one of {@link RoomLane}'s.
+   */
+  <T> T executePatiently(UUID roomId, RoomMutation<T> mutation) {
+    return execute(roomId, PATIENT_LOCK_TIMEOUT_MS, mutation);
+  }
+
+  private <T> T execute(UUID roomId, long lockTimeoutMs, RoomMutation<T> mutation) {
+    ReentrantLock lock = acquireLock(roomId, lockTimeoutMs);
     try {
       long epoch =
           ownership
@@ -151,7 +170,7 @@ class RoomEventExecutor {
    * publishes to the bare room topic).
    */
   <T> T withLock(UUID roomId, Supplier<T> op) {
-    ReentrantLock lock = acquireLock(roomId);
+    ReentrantLock lock = acquireLock(roomId, LOCK_TIMEOUT_MS);
     try {
       Long unused =
           ownership
@@ -181,11 +200,11 @@ class RoomEventExecutor {
     }
   }
 
-  private ReentrantLock acquireLock(UUID roomId) {
+  private ReentrantLock acquireLock(UUID roomId, long timeoutMs) {
     ReentrantLock lock = locks.retain(roomId);
     boolean acquired;
     try {
-      acquired = lock.tryLock(LOCK_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+      acquired = lock.tryLock(timeoutMs, TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       locks.release(roomId);

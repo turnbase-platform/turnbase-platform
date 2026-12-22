@@ -139,7 +139,7 @@ class SessionTeardownIT extends PostgresIntegrationTest {
   private static UUID sessionWithKeys() {
     UUID sessionId = UUID.randomUUID();
     for (String prefix :
-        List.of("session:", "routing:", "gamekey:", "queue:", "seq:", "delivered:", "failcount:")) {
+        List.of("session:", "routing:", "gamekey:", "seq:", "delivered:", "failcount:")) {
       redis.opsForValue().set(prefix + sessionId, "x");
     }
     return sessionId;
@@ -164,8 +164,7 @@ class SessionTeardownIT extends PostgresIntegrationTest {
   }
 
   private static boolean anyKeyLeft(UUID sessionId) {
-    return List.of("session:", "routing:", "gamekey:", "queue:", "seq:", "delivered:", "failcount:")
-        .stream()
+    return List.of("session:", "routing:", "gamekey:", "seq:", "delivered:", "failcount:").stream()
         .anyMatch(prefix -> Boolean.TRUE.equals(redis.hasKey(prefix + sessionId)));
   }
 
@@ -228,11 +227,6 @@ class SessionTeardownIT extends PostgresIntegrationTest {
         .update();
     context.getBean(RoomOwnershipService.class).claim(roomId);
 
-    System.out.println(
-        "DBG "
-            + context.getBean(RoomOutboxRepository.class).roomOfActiveSession(sessionId)
-            + " "
-            + context.getBean(RoomOwnershipService.class).claim(roomId));
     RoomGameEndListener listener = context.getBean(RoomGameEndListener.class);
     listener.onGameOver(sessionId);
     listener.onGameOver(sessionId); // a replayed sequence announces the end again: a no-op

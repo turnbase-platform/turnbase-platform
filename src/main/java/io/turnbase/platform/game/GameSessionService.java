@@ -305,7 +305,6 @@ public class GameSessionService {
     roster.playerTeams().forEach((user, team) -> players.put(user.toString(), team.toString()));
     redis.opsForHash().putAll("roster:" + sessionId, players);
     redis.expire("roster:" + sessionId, ttl);
-    // queue:{sessionId} is a list and cannot exist empty; the first enqueue creates it.
   }
 
   private void deleteKeys(String sessionId) {
@@ -314,7 +313,6 @@ public class GameSessionService {
             "routing:" + sessionId,
             "gamekey:" + sessionId,
             "roster:" + sessionId,
-            "queue:" + sessionId,
             "seq:" + sessionId,
             "delivered:" + sessionId,
             "failcount:" + sessionId,

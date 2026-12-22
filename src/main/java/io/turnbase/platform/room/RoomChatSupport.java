@@ -14,10 +14,17 @@ class RoomChatSupport implements RoomChatPort {
 
   private final RoomRepository repository;
   private final RoomEventExecutor events;
+  private final RoomLane roomLane;
 
-  RoomChatSupport(RoomRepository repository, RoomEventExecutor events) {
+  RoomChatSupport(RoomRepository repository, RoomEventExecutor events, RoomLane roomLane) {
     this.repository = repository;
     this.events = events;
+    this.roomLane = roomLane;
+  }
+
+  @Override
+  public void inRoomOrder(UUID roomId, Runnable command, Runnable refused) {
+    roomLane.run(roomId, command, refused);
   }
 
   @Override

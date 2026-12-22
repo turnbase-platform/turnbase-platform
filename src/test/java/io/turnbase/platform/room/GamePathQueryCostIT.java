@@ -147,6 +147,8 @@ class GamePathQueryCostIT extends PostgresIntegrationTest {
         .filteredOn(r -> r.key().startsWith("insert into room_team"))
         .hasSize(1);
 
+    // Fresh statistics before both runs: whether autovacuum gets there first must not decide.
+    analyze(ctx().getBean(JdbcClient.class));
     Map<String, Cost> empty = measureAll(statements);
 
     seedRetainedHistory(flowUsers);
@@ -164,7 +166,13 @@ class GamePathQueryCostIT extends PostgresIntegrationTest {
       if (!after.seqScanned().isEmpty()) {
         failures.add("seq scan of " + after.seqScanned() + " in: " + statement.key());
       }
-      if (after.rowsExamined() - before.rowsExamined() > 10) {
+      // The sweep's queries read this instance's live rooms, which are not history. With nothing
+      // due the planner may see that from an index and skip them, so either cost is a fair base.
+      long base =
+          statement.key().startsWith("with mine as materialized")
+              ? Math.max(before.rowsExamined(), LIVE_ROOMS)
+              : before.rowsExamined();
+      if (after.rowsExamined() - base > 10) {
         failures.add(
             "examines %d rows on the fixture, %d on an empty history, in: %s"
                 .formatted(after.rowsExamined(), before.rowsExamined(), statement.key()));

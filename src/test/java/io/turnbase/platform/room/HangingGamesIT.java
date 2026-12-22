@@ -63,8 +63,8 @@ import org.springframework.web.socket.messaging.WebSocketStompClient;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * {@code IMP-M22-09} / {@code game-sandbox.md} §6 *Slow rooms*: games that never answer must not
- * hold the threads that read other players' sockets.
+ * {@code IMP-M22-09}, {@code IMP-M22-10} / {@code game-sandbox.md} §6 *Slow rooms*: games that
+ * never answer must not hold the threads that read other players' sockets.
  *
  * <p>Those threads are the inbound channel's pool and, once it is full, the Tomcat worker that read
  * the frame (the pool's caller-runs policy). A flood therefore has to fill both; the worker pool is
@@ -80,6 +80,8 @@ class HangingGamesIT extends PostgresIntegrationTest {
   private static final int ACTION_BURST = 10;
 
   private static final int SYNC_BURST = 2;
+  private static final int COMMAND_BURST = 9; // 10, and START_GAME took one
+  private static final int CHAT_BURST = 5;
 
   private final JsonMapper objectMapper = JsonMapper.builder().build();
   private final RestTemplate restTemplate = new RestTemplate(new JdkClientHttpRequestFactory());
@@ -199,6 +201,143 @@ class HangingGamesIT extends PostgresIntegrationTest {
   }
 
   @Test
+  void commandsAndChatInRoomsStuckStartingDelayNobodyElse() throws Exception {
+    Player honest = startedRoom();
+    assertAnsweredWithinOneSecond(honest); // nobody is attacking yet
+    int perRoom = COMMAND_BURST + CHAT_BURST;
+    List<Player> attackers = new ArrayList<>();
+    for (int i = 0; i < INBOUND_THREADS / perRoom + 1 + TOMCAT_WORKERS; i++) {
+      attackers.add(lobby());
+    }
+    startAndHang(attackers);
+
+    for (Player attacker : attackers) {
+      for (int i = 0; i < CHAT_BURST; i++) {
+        attacker.chat("c" + i);
+      }
+      for (int i = 0; i < COMMAND_BURST; i++) {
+        attacker.ready("r" + i, i % 2 == 0);
+      }
+    }
+    Thread.sleep(300); // each waits up to two seconds for its room
+
+    assertAnsweredWithinOneSecond(honest);
+  }
+
+  @Test
+  void openingRoomsStuckStartingDelaysNobodyElse() throws Exception {
+    Player honest = startedRoom();
+    assertAnsweredWithinOneSecond(honest); // nobody is attacking yet
+    List<Player> attackers = new ArrayList<>();
+    List<StompSession> tabs = new ArrayList<>();
+    for (int i = 0; i < 2 * TOMCAT_WORKERS; i++) {
+      Player attacker = lobby();
+      attackers.add(attacker);
+      tabs.add(connect(attacker.cookie()));
+    }
+    startAndHang(attackers);
+
+    for (int i = 0; i < tabs.size(); i++) {
+      subscribe(tabs.get(i), "/topic/room." + attackers.get(i).roomId());
+    }
+    Thread.sleep(300);
+
+    assertAnsweredWithinOneSecond(honest);
+  }
+
+  @Test
+  void aRoomStuckStartingRefusesWhatWaitsTooLong() throws Exception {
+    Player player = lobby();
+    Thread.sleep(100); // the subscriptions
+    startAndHang(List.of(player));
+
+    player.chat("hello?");
+
+    Map<?, ?> error = payloadOf(next(player.errors(), 4_000));
+    assertThat(error.get("code")).isEqualTo("ROOM_UNAVAILABLE_RETRY");
+    assertThat(error.get("correlationId")).isEqualTo("chat");
+    assertThat(player.chat()).isEmpty();
+  }
+
+  /** Nobody can be asked to disconnect again: however long the start takes, it is recorded. */
+  @Test
+  void whoeverLeavesDuringALongStartIsStillSeenLeaving() throws Exception {
+    Player player = lobby();
+    Thread.sleep(100); // the subscriptions
+    startAndHang(List.of(player));
+
+    player.stomp().disconnect();
+    Thread.sleep(RoomEventExecutor.LOCK_TIMEOUT_MS + 500);
+    host.release.countDown();
+
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (connectionCount(player.roomId()) > 0 && System.nanoTime() < deadline) {
+      Thread.sleep(20);
+    }
+    assertThat(connectionCount(player.roomId())).isZero();
+  }
+
+  private int connectionCount(UUID roomId) {
+    return context()
+        .getBean(JdbcClient.class)
+        .sql("select connection_count from room_participant where room_id = :roomId")
+        .param("roomId", roomId)
+        .query(Integer.class)
+        .single();
+  }
+
+  @Test
+  void whatWaitsForTheRoomRunsInTheOrderItArrived() throws Exception {
+    Player player = lobby();
+    Thread.sleep(100); // the subscriptions
+    player.room().clear();
+    CountDownLatch held = new CountDownLatch(1);
+    CountDownLatch free = new CountDownLatch(1);
+    RoomEventExecutor events = context().getBean(RoomEventExecutor.class);
+    Thread holder =
+        Thread.ofVirtual()
+            .start(
+                () ->
+                    events.withLock(
+                        player.roomId(),
+                        () -> {
+                          held.countDown();
+                          try {
+                            return free.await(10, TimeUnit.SECONDS);
+                          } catch (InterruptedException e) {
+                            throw new IllegalStateException(e);
+                          }
+                        }));
+    assertThat(held.await(5, TimeUnit.SECONDS)).isTrue();
+
+    UUID teamId =
+        context()
+            .getBean(JdbcClient.class)
+            .sql("select team_id from room_team where room_id = :roomId")
+            .param("roomId", player.roomId())
+            .query(UUID.class)
+            .single();
+    int sent = 8;
+    for (int i = 0; i < sent; i++) {
+      player.resizeTeam(teamId, 1 + i % 2);
+      Thread.sleep(50); // one client's frames may overtake each other in the inbound pool
+    }
+    free.countDown();
+    holder.join();
+
+    List<Object> sizes = new ArrayList<>();
+    List<Long> versions = new ArrayList<>();
+    for (int i = 0; i < sent; i++) {
+      Map<String, Object> event = next(player.room(), 5_000);
+      assertThat(event.get("type")).isEqualTo("TEAM_RESIZED");
+      sizes.add(payloadOf(event).get("newConfiguredSize"));
+      versions.add(((Number) Objects.requireNonNull(event.get("version"))).longValue());
+    }
+    assertThat(sizes).containsExactly(1, 2, 1, 2, 1, 2, 1, 2);
+    assertThat(versions).isSorted().doesNotHaveDuplicates();
+  }
+
+  @Test
   void oneSessionsActionsStayInOrderAndTheExcessIsRefusedAsBusy() throws Exception {
     Player player = startedRoom();
     host.hanging.add(player.sessionId());
@@ -249,6 +388,13 @@ class HangingGamesIT extends PostgresIntegrationTest {
     Map<String, Object> chat = honest.chat().poll(Math.max(left, 0), TimeUnit.NANOSECONDS);
     assertThat(event).as("the honest room's move was answered within a second").isNotNull();
     assertThat(chat).as("a chat message was delivered within a second").isNotNull();
+  }
+
+  private void startAndHang(List<Player> players) throws InterruptedException {
+    host.hangOnCreate = true;
+    players.forEach(Player::start);
+    awaitHanging(players.size());
+    assertThat(host.stuck).as("rooms held by their start").hasSize(players.size());
   }
 
   private void awaitHanging(int calls) throws InterruptedException {
@@ -343,6 +489,7 @@ class HangingGamesIT extends PostgresIntegrationTest {
 
   private record Player(
       StompSession stomp,
+      String cookie,
       UUID roomId,
       String sessionId,
       BlockingQueue<Map<String, Object>> room,
@@ -352,6 +499,19 @@ class HangingGamesIT extends PostgresIntegrationTest {
 
     void start() {
       send("/app/room." + roomId + ".host", "START_GAME", "start", null);
+    }
+
+    void resizeTeam(UUID teamId, int size) {
+      send(
+          "/app/room." + roomId + ".host",
+          "RESIZE_TEAM",
+          "resize",
+          Map.of("teamId", teamId, "newSize", size));
+    }
+
+    void ready(String correlationId, boolean ready) {
+      send(
+          "/app/room." + roomId + ".member", "TOGGLE_READY", correlationId, Map.of("ready", ready));
     }
 
     void act(String correlationId, int n) {
@@ -386,6 +546,19 @@ class HangingGamesIT extends PostgresIntegrationTest {
   private Player lobby() throws Exception {
     String cookie = mintGuestCookie();
     UUID roomId = createRoom(cookie);
+    StompSession stomp = connect(cookie);
+    return new Player(
+        stomp,
+        cookie,
+        roomId,
+        "",
+        subscribe(stomp, "/topic/room." + roomId),
+        new LinkedBlockingQueue<>(),
+        subscribe(stomp, "/topic/room." + roomId + ".chat"),
+        subscribe(stomp, "/user/queue/errors"));
+  }
+
+  private StompSession connect(String cookie) throws Exception {
     WebSocketStompClient client = new WebSocketStompClient(new StandardWebSocketClient());
     client.setMessageConverter(new MappingJackson2MessageConverter());
     WebSocketHttpHeaders handshake = new WebSocketHttpHeaders();
@@ -395,14 +568,7 @@ class HangingGamesIT extends PostgresIntegrationTest {
             .connectAsync(wsUrl, handshake, new StompSessionHandlerAdapter() {})
             .get(5, TimeUnit.SECONDS);
     connections.add(stomp);
-    return new Player(
-        stomp,
-        roomId,
-        "",
-        subscribe(stomp, "/topic/room." + roomId),
-        new LinkedBlockingQueue<>(),
-        subscribe(stomp, "/topic/room." + roomId + ".chat"),
-        subscribe(stomp, "/user/queue/errors"));
+    return stomp;
   }
 
   private Player startedRoom() throws Exception {
@@ -417,7 +583,14 @@ class HangingGamesIT extends PostgresIntegrationTest {
     BlockingQueue<Map<String, Object>> game = subscribe(lobby.stomp(), "/topic/game." + sessionId);
     Thread.sleep(100);
     return new Player(
-        lobby.stomp(), lobby.roomId(), sessionId, lobby.room(), game, lobby.chat(), lobby.errors());
+        lobby.stomp(),
+        lobby.cookie(),
+        lobby.roomId(),
+        sessionId,
+        lobby.room(),
+        game,
+        lobby.chat(),
+        lobby.errors());
   }
 
   private static Map<String, Object> next(BlockingQueue<Map<String, Object>> queue, long millis)

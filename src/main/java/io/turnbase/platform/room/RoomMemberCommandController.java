@@ -24,24 +24,31 @@ import tools.jackson.databind.json.JsonMapper;
  * Model): every command re-checks membership and role under {@link RoomEventExecutor}'s lock via
  * {@link RoomRepository}, rather than relying on a channel-level fast-fail that does not exist for
  * this destination ({@code IMP-M2-02} deferred it here).
+ *
+ * <p>Commands run in the {@link RoomLane}, off the thread that read the frame.
  */
 @Controller
 class RoomMemberCommandController {
+
+  private static final long RETRY_AFTER_MS = 1_000;
 
   private final RoomService roomService;
   private final SimpMessagingTemplate messagingTemplate;
   private final RoomCommandErrorSender errors;
   private final JsonMapper objectMapper;
+  private final RoomLane roomLane;
 
   RoomMemberCommandController(
       RoomService roomService,
       SimpMessagingTemplate messagingTemplate,
       RoomCommandErrorSender errors,
-      JsonMapper objectMapper) {
+      JsonMapper objectMapper,
+      RoomLane roomLane) {
     this.roomService = roomService;
     this.messagingTemplate = messagingTemplate;
     this.errors = errors;
     this.objectMapper = objectMapper;
+    this.roomLane = roomLane;
   }
 
   @MessageMapping("room.{roomId}.member")
@@ -50,6 +57,21 @@ class RoomMemberCommandController {
       @Payload RoomCommandEnvelope envelope,
       Principal principal) {
     UUID userId = userIdOf(principal);
+    roomLane.run(
+        roomId,
+        () -> execute(roomId, envelope, principal, userId),
+        () ->
+            errors.send(
+                principal,
+                roomId,
+                envelope.correlationId(),
+                "ROOM_UNAVAILABLE_RETRY",
+                "The room is busy.",
+                Map.of("retryAfterMs", RETRY_AFTER_MS)));
+  }
+
+  private void execute(
+      UUID roomId, RoomCommandEnvelope envelope, Principal principal, UUID userId) {
     try {
       dispatch(roomId, envelope, principal, userId);
     } catch (RoomCommandException e) {

@@ -14,8 +14,8 @@ import org.springframework.stereotype.Component;
  * {@code @SchedulerLock}, since a cluster-wide "exactly one instance" lock would leave every other
  * instance's owned rooms unswept.
  *
- * <p>The four duties run in this exact order every tick (§5.1's own ordering note: closing in duty
- * 2 discards that session's undelivered outbox rows, so draining first would dispatch a {@code
+ * <p>The duties run in this exact order every tick (§5.1's own ordering note: closing in duty 2
+ * discards that session's undelivered outbox rows, so draining first would dispatch a {@code
  * player_left} for a session about to be torn down).
  */
 @Component
@@ -49,6 +49,7 @@ class GraceDeadlineSweepJob {
   void run() {
     dueExpiries();
     deferredTails();
+    roomsEverybodyLeft();
     elapsedMigrationWindows();
     drainOutbox();
   }
@@ -177,6 +178,17 @@ class GraceDeadlineSweepJob {
           });
     } catch (RoomUnavailableRetryException e) {
       // Not this instance's problem any more.
+    }
+  }
+
+  /**
+   * Duty 2's closure half, for the rooms where it was owed and did not happen: the departure's
+   * announcement commits first, so an instance that stops or a lock that times out before the
+   * closing leaves a game nobody plays, which no later tail would lead back to.
+   */
+  private void roomsEverybodyLeft() {
+    for (UUID roomId : presence.gamesEverybodyLeft(pod.id())) {
+      evaluateClosureIfNoHumanRemains(roomId, "NO_PLAYERS_REMAINING");
     }
   }
 

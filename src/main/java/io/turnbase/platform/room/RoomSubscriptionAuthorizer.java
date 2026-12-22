@@ -55,6 +55,7 @@ class RoomSubscriptionAuthorizer implements SubscriptionAuthorizer {
   private final RoomOwnershipService ownership;
   private final WebSocketConnectionRegistry connectionRegistry;
   private final RoomService roomService;
+  private final RoomLane roomLane;
   private final Map<UUID, Set<String>> sessionsByRoom = new ConcurrentHashMap<>();
   private final Map<String, RoomMembership> membershipBySession = new ConcurrentHashMap<>();
 
@@ -70,12 +71,14 @@ class RoomSubscriptionAuthorizer implements SubscriptionAuthorizer {
       RoomRepository rooms,
       RoomOwnershipService ownership,
       WebSocketConnectionRegistry connectionRegistry,
-      RoomService roomService) {
+      RoomService roomService,
+      RoomLane roomLane) {
     this.presence = presence;
     this.rooms = rooms;
     this.ownership = ownership;
     this.connectionRegistry = connectionRegistry;
     this.roomService = roomService;
+    this.roomLane = roomLane;
   }
 
   private record RoomMembership(UUID roomId, UUID userId) {}
@@ -133,7 +136,8 @@ class RoomSubscriptionAuthorizer implements SubscriptionAuthorizer {
       if (membershipBySession.put(stompSessionId, new RoomMembership(roomId, user.userId()))
           == null) {
         LifecycleLog.info(log, "Room socket connected", "roomId", roomId, "userId", user.userId());
-        roomService.onConnect(roomId, user.userId());
+        // Before anything this socket sends to the room next, which takes the same lane.
+        roomLane.runAlways(roomId, () -> roomService.onConnect(roomId, user.userId()));
       }
       return new SubscriptionDecision.Allow();
     }
@@ -211,7 +215,9 @@ class RoomSubscriptionAuthorizer implements SubscriptionAuthorizer {
           membership.roomId(),
           "userId",
           membership.userId());
-      roomService.onDisconnect(membership.roomId(), membership.userId());
+      roomLane.runAlways(
+          membership.roomId(),
+          () -> roomService.onDisconnect(membership.roomId(), membership.userId()));
     }
   }
 

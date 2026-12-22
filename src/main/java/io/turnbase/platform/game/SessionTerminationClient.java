@@ -102,7 +102,6 @@ public class SessionTerminationClient {
             "routing:" + sessionId,
             "gamekey:" + sessionId,
             "roster:" + sessionId,
-            "queue:" + sessionId,
             "seq:" + sessionId,
             "delivered:" + sessionId,
             "failcount:" + sessionId,

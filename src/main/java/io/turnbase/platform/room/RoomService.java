@@ -281,7 +281,8 @@ class RoomService {
    * A lost socket always reaches here on the owning instance (subscribe-time ownership verification
    * is the only way a session's room membership is tracked at all) — but ownership can still move
    * between the socket closing and this async event firing, so a lost claim is a quiet no-op: the
-   * new owner's adoption (`IMP-GATE-48`) or its own sweep picks the participant up.
+   * new owner's adoption (`IMP-GATE-48`) or its own sweep picks the participant up. A lock that is
+   * merely held, by a game that starts slowly, is waited for: this event does not come twice.
    */
   void onDisconnect(UUID roomId, UUID userId) {
     RoomRecords.DisconnectOutcome outcome;
@@ -289,7 +290,7 @@ class RoomService {
     try {
       record Result(RoomRecords.DisconnectOutcome outcome, Departure departure) {}
       Result result =
-          events.execute(
+          events.executePatiently(
               roomId,
               () -> {
                 RoomRecords.DisconnectOutcome o =
@@ -337,7 +338,7 @@ class RoomService {
       return;
     }
     try {
-      events.execute(
+      events.executePatiently(
           roomId,
           () -> {
             RoomRecords.HostTransferredPayload payload =
@@ -365,7 +366,7 @@ class RoomService {
    */
   void onConnect(UUID roomId, UUID userId) {
     try {
-      events.execute(
+      events.executePatiently(
           roomId,
           () -> {
             RoomRecords.ReconnectOutcome outcome = presence.resolveConnect(roomId, userId);

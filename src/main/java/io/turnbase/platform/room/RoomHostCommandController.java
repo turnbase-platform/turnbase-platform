@@ -31,27 +31,31 @@ import tools.jackson.databind.json.JsonMapper;
  * requires regardless of whether a fast-fail also exists — required here in particular, since a
  * racing {@code TRANSFER_HOST} can change {@code room.hostId} between the two.
  *
- * <p>{@code START_GAME} runs the game's own start code, so it leaves the thread that read the frame
- * and runs in the room's {@link GameCallLanes lane}.
+ * <p>Every command runs in the {@link RoomLane}, off the thread that read the frame. {@code
+ * START_GAME} runs the game's own start code, so its turn there only hands it to a lane of its own
+ * ({@link GameCallLanes}): what comes after it is refused while the game hangs, not held.
  */
 @Controller
 class RoomHostCommandController {
 
-  private static final long START_RETRY_AFTER_MS = 1_000;
+  private static final long RETRY_AFTER_MS = 1_000;
 
   private final RoomService roomService;
   private final RoomCommandErrorSender errors;
   private final JsonMapper objectMapper;
+  private final RoomLane roomLane;
   private final GameCallLanes lanes;
 
   RoomHostCommandController(
       RoomService roomService,
       RoomCommandErrorSender errors,
       JsonMapper objectMapper,
+      RoomLane roomLane,
       GameCallLanes lanes) {
     this.roomService = roomService;
     this.errors = errors;
     this.objectMapper = objectMapper;
+    this.roomLane = roomLane;
     this.lanes = lanes;
   }
 
@@ -61,20 +65,28 @@ class RoomHostCommandController {
       @Payload RoomCommandEnvelope envelope,
       Principal principal) {
     UUID hostUserId = userIdOf(principal);
-    if (!"START_GAME".equals(envelope.type())) {
-      execute(roomId, envelope, principal, hostUserId);
-      return;
-    }
-    if (!lanes.submit(
-        GameCallLanes.Kind.START, roomId, () -> execute(roomId, envelope, principal, hostUserId))) {
-      errors.send(
-          principal,
-          roomId,
-          envelope.correlationId(),
-          "ROOM_UNAVAILABLE_RETRY",
-          "The room is already starting its game.",
-          Map.of("retryAfterMs", START_RETRY_AFTER_MS));
-    }
+    Runnable command = () -> execute(roomId, envelope, principal, hostUserId);
+    roomLane.run(
+        roomId,
+        "START_GAME".equals(envelope.type())
+            ? () -> {
+              if (!lanes.submit(GameCallLanes.Kind.START, roomId, command)) {
+                refuse(principal, roomId, envelope, "The room is already starting its game.");
+              }
+            }
+            : command,
+        () -> refuse(principal, roomId, envelope, "The room is busy."));
+  }
+
+  private void refuse(
+      Principal principal, UUID roomId, RoomCommandEnvelope envelope, String message) {
+    errors.send(
+        principal,
+        roomId,
+        envelope.correlationId(),
+        "ROOM_UNAVAILABLE_RETRY",
+        message,
+        Map.of("retryAfterMs", RETRY_AFTER_MS));
   }
 
   private void execute(

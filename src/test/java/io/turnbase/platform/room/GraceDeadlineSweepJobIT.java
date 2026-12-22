@@ -239,6 +239,36 @@ class GraceDeadlineSweepJobIT extends PostgresIntegrationTest {
     assertThat(roomRow(context, roomId).get("host_user_id")).isEqualTo(otherHuman);
   }
 
+  /**
+   * The announcement commits before the closing: if only the first happened, the next tick closes.
+   */
+  @Test
+  void aGameEverybodyHasLeftIsClosedEvenWhenTheDepartureWasAlreadyAnnounced() {
+    context = boot();
+    GraceDeadlineSweepJob sweep = context.getBean(GraceDeadlineSweepJob.class);
+    UUID abandoned = insertRoom(context, "IN_PROGRESS");
+    UUID played = insertRoom(context, "IN_PROGRESS");
+    for (UUID roomId : new UUID[] {abandoned, played}) {
+      setActiveSession(context, roomId, UUID.randomUUID());
+      context.getBean(RoomOwnershipService.class).claim(roomId);
+      insertParticipant(context, roomId, "PLAYER", 1, 0);
+      context
+          .getBean(JdbcClient.class)
+          .sql(
+              "update room_participant set left_at = now(), leave_reason = 'LEFT',"
+                  + " lost_announced_at = now() where room_id = :roomId")
+          .param("roomId", roomId)
+          .update();
+    }
+    insertParticipant(context, played, "PLAYER", 2, 1);
+
+    sweep.run();
+
+    assertThat(roomRow(context, abandoned).get("state")).isEqualTo("CLOSED");
+    assertThat(roomRow(context, abandoned).get("closed_reason")).isEqualTo("NO_PLAYERS_REMAINING");
+    assertThat(roomRow(context, played).get("state")).isEqualTo("IN_PROGRESS");
+  }
+
   @Test
   void elapsedMigrationWindowTransfersHostWhenDisconnectedAndClearsTheWindow() {
     context = boot();

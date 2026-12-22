@@ -104,6 +104,7 @@ class SweepSelectsOnlyRoomsItCanChangeIT extends PostgresIntegrationTest {
     assertThat(repository.dueGraceReservations(pod)).isEmpty();
     assertThat(repository.deferredTails(pod)).isEmpty();
     assertThat(repository.elapsedMigrationWindowRoomIds(pod)).isEmpty();
+    assertThat(repository.gamesEverybodyLeft(pod)).isEmpty();
   }
 
   @Test

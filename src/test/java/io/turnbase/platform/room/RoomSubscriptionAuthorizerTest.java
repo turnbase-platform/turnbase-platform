@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -13,6 +14,7 @@ import io.turnbase.platform.common.AuthenticatedUser;
 import io.turnbase.platform.websocket.SubscriptionDecision;
 import io.turnbase.platform.websocket.WebSocketConnectionRegistry;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.web.socket.CloseStatus;
@@ -31,12 +33,25 @@ class RoomSubscriptionAuthorizerTest {
   private final WebSocketConnectionRegistry connectionRegistry =
       mock(WebSocketConnectionRegistry.class);
   private final RoomService roomService = mock(RoomService.class);
+  private final GameCallLanes lanes = new GameCallLanes();
+  private final RoomLane roomLane = new RoomLane(lanes);
   private final RoomSubscriptionAuthorizer authorizer =
-      new RoomSubscriptionAuthorizer(presence, rooms, ownership, connectionRegistry, roomService);
+      new RoomSubscriptionAuthorizer(
+          presence, rooms, ownership, connectionRegistry, roomService, roomLane);
 
   private final AuthenticatedUser user =
       new AuthenticatedUser(UUID.randomUUID(), UUID.randomUUID());
   private final UUID roomId = UUID.randomUUID();
+
+  @AfterEach
+  void stopLanes() throws InterruptedException {
+    lanes.stop();
+  }
+
+  private void letLanesFinish() throws InterruptedException {
+    lanes.stop();
+    assertThat(lanes.active()).isZero();
+  }
 
   @Test
   void supportsOnlyTheBareRoomTopicNotChatOrTeamSubTopics() {
@@ -72,7 +87,7 @@ class RoomSubscriptionAuthorizerTest {
 
   /** {@code IMP-M2-08}, {@code room-lifecycle.md} §3.2: first subscribe resolves any reconnect. */
   @Test
-  void aMembersSubscribeResolvesTheReconnectExactlyOnce() {
+  void aMembersSubscribeResolvesTheReconnectExactlyOnce() throws Exception {
     when(rooms.isCurrentParticipant(roomId, user.userId())).thenReturn(true);
     when(ownership.claimWithRetry(roomId))
         .thenReturn(new RoomOwnershipService.ClaimOutcome.AlreadyMine(1L));
@@ -82,6 +97,7 @@ class RoomSubscriptionAuthorizerTest {
     // resolve the reconnect twice.
     authorizer.authorize(user, "/topic/room." + roomId, "stomp-session-1");
 
+    letLanesFinish();
     verify(roomService).onConnect(roomId, user.userId());
   }
 
@@ -159,11 +175,11 @@ class RoomSubscriptionAuthorizerTest {
 
     authorizer.onSessionDisconnect(disconnectEvent("stomp-session-1"));
 
-    verify(roomService).onDisconnect(roomId, user.userId());
+    verify(roomService, timeout(5_000)).onDisconnect(roomId, user.userId());
   }
 
   @Test
-  void anInstanceInitiatedCloseNeverReachesTheDisconnectHandler() {
+  void anInstanceInitiatedCloseNeverReachesTheDisconnectHandler() throws Exception {
     when(rooms.isCurrentParticipant(roomId, user.userId())).thenReturn(true);
     when(ownership.claimWithRetry(roomId))
         .thenReturn(new RoomOwnershipService.ClaimOutcome.AlreadyMine(1L));
@@ -174,6 +190,7 @@ class RoomSubscriptionAuthorizerTest {
     authorizer.onRoomOwnershipLost(new RoomOwnershipLostEvent(roomId, "test"));
     authorizer.onSessionDisconnect(disconnectEvent("stomp-session-1"));
 
+    letLanesFinish();
     verify(roomService, never()).onDisconnect(any(), any());
   }
 

@@ -516,6 +516,29 @@ class RoomPresenceRepository {
   }
 
   /**
+   * This instance's games whose players have all left: at least one was there, none is any more. A
+   * player in grace still counts as present.
+   */
+  List<UUID> gamesEverybodyLeft(String instanceId) {
+    return jdbcClient
+        .sql(
+            """
+            with mine as materialized (
+              select room_id from room
+               where owner_instance_id = :instanceId and state = 'IN_PROGRESS'
+            )
+            select mine.room_id
+              from mine join room_participant rp on rp.room_id = mine.room_id
+             where rp.role = 'PLAYER'
+             group by mine.room_id
+            having count(*) filter (where rp.left_at is null) = 0
+            """)
+        .param("instanceId", instanceId)
+        .query(UUID.class)
+        .list();
+  }
+
+  /**
    * §5.1 duty 2's announcement half: stamp {@code lost_announced_at}, guarded so a row another
    * concurrent tick already announced is a no-op.
    */

@@ -28,6 +28,13 @@ public interface RoomChatPort {
    */
   Optional<ChatSenderContext> resolveSenderForSend(UUID roomId, UUID userId);
 
+  /**
+   * Runs {@code command} in the room's order with its other commands, off the calling thread; or
+   * {@code refused} if the room is too busy to get to it. {@link #resolveSenderForSend} may wait
+   * for the room, so it must be called from here and not from a thread that reads sockets.
+   */
+  void inRoomOrder(UUID roomId, Runnable command, Runnable refused);
+
   record ChatMembership(String role, @Nullable UUID teamId) {}
 
   record ChatSenderContext(
