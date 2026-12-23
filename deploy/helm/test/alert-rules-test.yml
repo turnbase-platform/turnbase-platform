@@ -1,0 +1,29 @@
+# promtool test of the sandbox alerts: a game's first death raises one, so does a later one, and an
+# alert ends five minutes after the death. build.yml runs it.
+rule_files: [../turnbase/files/alert-rules.yml]
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'turnbase_sandbox_died_total{reason="forbidden-syscall",call="execve",gameId="g1",gameVersion="1.0.0",instance="a"}'
+        values: '_x40 1x40 1x40 2x60'
+      - series: 'turnbase_sandbox_died_total{reason="exited",call="-",gameId="g2",gameVersion="1.0.0",instance="a"}'
+        values: '_x40 1x140'
+      - series: 'turnbase_sandbox_watched{instance="a"}'
+        values: '1x120 0x60'
+    alert_rule_test:
+      - {eval_time: 9m, alertname: GameMadeForbiddenCall, exp_alerts: []}
+      - eval_time: 11m
+        alertname: GameMadeForbiddenCall
+        exp_alerts: &alert
+          - exp_labels: {severity: critical, gameId: g1, gameVersion: 1.0.0, call: execve}
+            exp_annotations: {summary: "Game g1 version 1.0.0 was killed for the system call execve, which only an attack needs"}
+      - {eval_time: 19m, alertname: GameMadeForbiddenCall, exp_alerts: []}
+      - {eval_time: 32m, alertname: GameMadeForbiddenCall, exp_alerts: *alert}
+      - {eval_time: 11m, alertname: GameHitItsLimits, exp_alerts: []}
+      - {eval_time: 29m, alertname: SandboxesNotWatched, exp_alerts: []}
+      - eval_time: 33m
+        alertname: SandboxesNotWatched
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: a}
+            exp_annotations: {summary: "The Game Host a cannot ask its sandbox launcher how the games are doing, so a forbidden call would raise no alert"}

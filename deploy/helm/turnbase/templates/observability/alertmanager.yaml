@@ -1,18 +1,24 @@
 {{- if .Values.observability.enabled }}
+{{- $webhook := .Values.observability.alertmanager.webhookUrl }}
 apiVersion: v1
-kind: ConfigMap
+# Whoever knows a webhook's address can usually post to it, so with one this is a Secret.
+kind: {{ ternary "Secret" "ConfigMap" (ne $webhook "") }}
 metadata:
   name: {{ .Release.Name }}-alertmanager
   labels:
     {{- include "turnbase.labels" . | nindent 4 }}
-data:
-  # Identical to deploy/compose/alertmanager/alertmanager.yml — minimal valid config so rules
-  # can evaluate. The actual FR-ALERT-* rules and webhook-receiver wiring are IMP-M0-10's job.
+{{ ternary "stringData" "data" (ne $webhook "") }}:
+  # As deploy/compose renders alertmanager.yml.tmpl: without a webhook the rules still evaluate and
+  # show, only nobody is told (observability.md §6, FR-ALERT-005).
   alertmanager.yml: |
     route:
       receiver: "default"
     receivers:
       - name: "default"
+        {{- if $webhook }}
+        webhook_configs:
+          - url: {{ $webhook | quote }}
+        {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -42,8 +48,13 @@ spec:
               readOnly: true
       volumes:
         - name: config
+          {{- if $webhook }}
+          secret:
+            secretName: {{ .Release.Name }}-alertmanager
+          {{- else }}
           configMap:
             name: {{ .Release.Name }}-alertmanager
+          {{- end }}
 ---
 apiVersion: v1
 kind: Service

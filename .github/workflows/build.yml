@@ -39,6 +39,11 @@ jobs:
         # Renders the chart as a local and as a hosted installation (IMP-M22-12); the runner ships helm.
         run: deploy/helm/test/render-test.sh
 
+      - name: Alert rules
+        run: |
+          docker run --rm -v "$PWD/deploy/helm:/helm:ro" --entrypoint /bin/promtool \
+            prom/prometheus:v3.14.0 test rules /helm/test/alert-rules-test.yml
+
       - name: Verify
         # Spotless runs at validate, Error Prone and NullAway during compile, the Modulith
         # verification test and JaCoCo's merged check at verify — this one command is the

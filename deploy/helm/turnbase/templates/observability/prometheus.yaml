@@ -29,6 +29,9 @@ spec:
       {{- include "turnbase.selectorLabels" (dict "component" "prometheus" "root" .) | nindent 6 }}
   template:
     metadata:
+      annotations:
+        # Prometheus reads its files once; a changed rule must restart it.
+        checksum/config: {{ include (print $.Template.BasePath "/observability/prometheus-configmap.yaml") . | sha256sum }}
       labels:
         {{- include "turnbase.selectorLabels" (dict "component" "prometheus" "root" .) | nindent 8 }}
     spec:

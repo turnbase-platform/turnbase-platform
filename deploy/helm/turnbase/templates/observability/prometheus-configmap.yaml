@@ -1,5 +1,7 @@
 {{- if .Values.observability.enabled }}
 # observability.md "Exposure": the scrape targets are the management ports, never the public ones.
+# Every pod is a target of its own, by the headless Services' DNS records: through a normal Service each
+# scrape would reach another pod, and its counters would seem to jump up and down.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -10,13 +12,27 @@ data:
   prometheus.yml: |
     global:
       scrape_interval: 15s
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets: ['{{ .Release.Name }}-alertmanager:9093']
+    rule_files:
+      - /etc/prometheus/alert-rules.yml
     scrape_configs:
       - job_name: platform
         metrics_path: /actuator/prometheus
-        static_configs:
-          - targets: ['{{ .Release.Name }}-platform:{{ .Values.platform.managementPort }}']
+        dns_sd_configs:
+          - names: ['{{ .Release.Name }}-platform-pods']
+            type: A
+            port: {{ .Values.platform.managementPort }}
+            refresh_interval: 15s
       - job_name: gamehost
         metrics_path: /actuator/prometheus
-        static_configs:
-          - targets: ['{{ .Release.Name }}-gamehost:{{ .Values.gamehost.managementPort }}']
+        dns_sd_configs:
+          - names: ['{{ .Release.Name }}-gamehost-pods']
+            type: A
+            port: {{ .Values.gamehost.managementPort }}
+            refresh_interval: 15s
+  alert-rules.yml: |
+{{ .Files.Get "files/alert-rules.yml" | indent 4 }}
 {{- end }}

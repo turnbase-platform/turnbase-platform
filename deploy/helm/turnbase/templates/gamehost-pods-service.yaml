@@ -1,0 +1,17 @@
+{{- if .Values.observability.enabled }}
+# Headless: one DNS record per ready Game Host pod, so that Prometheus scrapes each of them.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-gamehost-pods
+  labels:
+    {{- include "turnbase.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "turnbase.selectorLabels" (dict "component" "gamehost" "root" .) | nindent 4 }}
+  ports:
+    - name: management
+      port: {{ .Values.gamehost.managementPort }}
+      targetPort: management
+{{- end }}

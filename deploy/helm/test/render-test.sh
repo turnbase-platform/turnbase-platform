@@ -42,6 +42,12 @@ expect local "$out" \
   'SPRING_DATA_REDIS_HOST: "tb-redis"' 'http://tb-minio:9000"' 'name: tb-minio-init-1' \
   '!SPRING_PROFILES_ACTIVE: "production"' '!^  tls:' '!SPRING_DATA_REDIS_SSL_ENABLED'
 [ "$(grep -c '^kind: StatefulSet' <<<"$out")" = 3 ] || fail "local: expected three StatefulSets"
+# The rules reach Prometheus whole, it looks at every pod, and it can tell the Alertmanager.
+expect "alerts" "$out" 'alert: GameMadeForbiddenCall' 'alert: SandboxesNotWatched' "names: \\['tb-gamehost-pods'\\]" \
+  "names: \\['tb-platform-pods'\\]" "targets: \\['tb-alertmanager:9093'\\]" '/etc/prometheus/alert-rules.yml' '!webhook_configs'
+
+out=$(render "${LOCAL[@]}" --set observability.alertmanager.webhookUrl=https://hook.example/x) || fail "a webhook does not render"
+expect "alerts with a webhook" "$out" 'url: "https://hook.example/x"' 'secretName: tb-alertmanager'
 
 out=$(render -f values-secrets.yaml "${HTTPS[@]}") || fail "the defaults do not render"
 expect "a chart nobody configured" "$out" 'SPRING_PROFILES_ACTIVE: "production"' '!SPRING_PROFILES_ACTIVE: "local"'

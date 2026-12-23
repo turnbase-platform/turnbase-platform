@@ -13,7 +13,7 @@
   "panels": [
     {
       "id": 1,
-      "title": "How sandboxes ended, seen by the launcher",
+      "title": "How games died, seen by the launcher",
       "type": "timeseries",
       "gridPos": {
         "h": 8,
@@ -22,18 +22,18 @@
         "y": 0
       },
       "datasource": {
-        "type": "loki",
-        "uid": "loki"
+        "type": "prometheus",
+        "uid": "prom"
       },
       "targets": [
         {
           "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki"
+            "type": "prometheus",
+            "uid": "prom"
           },
-          "expr": "sum by (sandbox_end) (count_over_time({sandbox_end=~\".+\"}[$__interval]))",
-          "legendFormat": "{{sandbox_end}}"
+          "expr": "sum by (gameId, reason, call) (increase(turnbase_sandbox_died_total[5m]))",
+          "legendFormat": "{{gameId}} {{reason}} {{call}}"
         }
       ],
       "fieldConfig": {
@@ -134,6 +134,68 @@
       "fieldConfig": {
         "defaults": {
           "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "Memory per sandbox (limit 384 MiB)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          },
+          "expr": "turnbase_sandbox_memory_bytes",
+          "legendFormat": "{{gameId}} {{sandbox}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "Processors used per sandbox (limit 1)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          },
+          "expr": "rate(turnbase_sandbox_cpu_seconds_total[1m])",
+          "legendFormat": "{{gameId}} {{sandbox}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
         },
         "overrides": []
       }

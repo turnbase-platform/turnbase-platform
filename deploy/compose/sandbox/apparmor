@@ -82,7 +82,7 @@ profile turnbase-game-sandbox flags=(attach_disconnected,mediate_deleted) {
   owner /tmp/proc/{self,cpuinfo} rw,
   owner /tmp/proc/sys/kernel/cap_last_cap rw,
   owner /tmp/proc/sys/vm/mmap_min_addr rw,
-  /run/turnbase-sandbox/launcher.sock rw,
+  /run/turnbase-sandbox/{launcher,status}.sock rw,
 
   # Limits of sandboxes.
   /sys/fs/cgroup/** rwk,

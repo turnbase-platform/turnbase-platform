@@ -1,3 +1,5 @@
+# Used by both profiles: Prometheus of the chart gets it from here, the one of deploy/compose mounts it.
+#
 # observability.md §6's rule table — the three rules IMP-M0-10 builds (FR-ALERT-001, 002, 004).
 # FR-ALERT-003/006/007 need signals from features not built yet (IMP-M3-09, IMP-M2-10,
 # IMP-M3-08 respectively — see registry.md IMP-M0-10's "Deferred to later items").
@@ -38,16 +40,24 @@ groups:
         annotations:
           summary: "PostgreSQL connection pool above 80% utilization"
 
-  # Every game is untrusted. Two independent observers: the launcher, outside the sandbox, says how
-  # its process ended; the Game Host says what was wrong with what the game sent it.
+  # Every game is untrusted. The launcher, outside the sandbox, says how a game's process ended and what
+  # it uses; the Game Host adds which game it was, and says what was wrong with what the game sent.
   - name: turnbase-sandbox
     rules:
+      # A game's first death creates its series, already at 1, and increase() sees nothing in that:
+      # hence the second half, a series that was not there five minutes ago.
       - alert: GameMadeForbiddenCall
-        expr: sum(turnbase_launcher_sandbox_ended_total{sandbox_end="forbidden-syscall"}) > 0
+        expr: |
+          sum by (gameId, gameVersion, call) (
+              increase(turnbase_sandbox_died_total{reason="forbidden-syscall"}[5m]) > 0
+            or
+              (turnbase_sandbox_died_total{reason="forbidden-syscall"}
+                unless turnbase_sandbox_died_total{reason="forbidden-syscall"} offset 5m)
+          )
         labels:
           severity: critical
         annotations:
-          summary: "A game tried something only an attack needs (new process, ptrace, mount...) and was killed"
+          summary: "Game {{ $labels.gameId }} version {{ $labels.gameVersion }} was killed for the system call {{ $labels.call }}, which only an attack needs"
 
       - alert: GameSentMalformedReply
         expr: increase(turnbase_sandbox_closed_total{reason="MALFORMED_REPLY"}[5m]) > 0
@@ -56,13 +66,18 @@ groups:
         annotations:
           summary: "A game broke the reply protocol and its sandbox was destroyed"
 
-      # exit-3 is the JVM ending itself because its heap is full (-XX:+ExitOnOutOfMemoryError).
       - alert: GameHitItsLimits
-        expr: sum(turnbase_launcher_sandbox_ended_total{sandbox_end=~"limit-exceeded|exit-3"}) > 0
+        expr: |
+          sum by (gameId, gameVersion, reason) (
+              increase(turnbase_sandbox_died_total{reason=~"limit-exceeded|heap-full"}[5m]) > 0
+            or
+              (turnbase_sandbox_died_total{reason=~"limit-exceeded|heap-full"}
+                unless turnbase_sandbox_died_total{reason=~"limit-exceeded|heap-full"} offset 5m)
+          )
         labels:
           severity: warning
         annotations:
-          summary: "A game used up its memory allowance and was killed"
+          summary: "Game {{ $labels.gameId }} version {{ $labels.gameVersion }} used up its memory allowance and was killed ({{ $labels.reason }})"
 
       - alert: GamesHanging
         expr: increase(turnbase_sandbox_closed_total{reason="TIMEOUT"}[5m]) > 0
@@ -70,3 +85,12 @@ groups:
           severity: warning
         annotations:
           summary: "A game did not answer within the handler timeout and its sandbox was destroyed"
+
+      # Without this, a launcher that tells nothing looks like games that do nothing wrong.
+      - alert: SandboxesNotWatched
+        expr: turnbase_sandbox_watched == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The Game Host {{ $labels.instance }} cannot ask its sandbox launcher how the games are doing, so a forbidden call would raise no alert"
