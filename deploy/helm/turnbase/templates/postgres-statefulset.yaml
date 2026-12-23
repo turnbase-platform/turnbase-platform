@@ -1,3 +1,4 @@
+{{- if .Values.postgres.enabled }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -40,7 +41,7 @@ spec:
             {{- toYaml .Values.postgres.resources | nindent 12 }}
           envFrom:
             - secretRef:
-                name: {{ .Release.Name }}-postgres
+                name: {{ include "turnbase.secretName" (dict "component" "postgres" "values" .Values.postgres "root" .) }}
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
@@ -64,3 +65,4 @@ spec:
         - name: initdb
           configMap:
             name: {{ .Release.Name }}-postgres-initdb
+{{- end }}

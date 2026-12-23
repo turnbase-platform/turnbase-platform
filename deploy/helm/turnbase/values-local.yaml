@@ -7,6 +7,9 @@
 #     -f deploy/helm/turnbase/values-local.yaml \
 #     -f deploy/helm/turnbase/values-local.secrets.yaml   # your git-ignored copy
 
+# Seeds the test users alice, bob, carol and dave (local-environment.md §6).
+springProfile: local
+
 platform:
   image:
     pullPolicy: Never

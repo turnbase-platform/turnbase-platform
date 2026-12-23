@@ -1,5 +1,6 @@
 package io.turnbase.platform.websocket;
 
+import io.turnbase.platform.common.PlatformOriginProperties;
 import io.turnbase.platform.common.SessionCookies;
 import java.util.List;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -54,6 +55,7 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
   private final SubscribeReceiptInterceptor receiptInterceptor;
   private final JsonMapper jsonMapper;
   private final SessionCookies sessionCookies;
+  private final PlatformOriginProperties platformOrigin;
 
   /**
    * {@code @Lazy}: this configurer is itself a dependency of {@code
@@ -69,7 +71,9 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
       WebSocketTraceInterceptor traceInterceptor,
       SubscribeReceiptInterceptor receiptInterceptor,
       JsonMapper jsonMapper,
-      SessionCookies sessionCookies) {
+      SessionCookies sessionCookies,
+      PlatformOriginProperties platformOrigin) {
+    this.platformOrigin = platformOrigin;
     this.sessionCookies = sessionCookies;
     this.jsonMapper = jsonMapper;
     this.traceInterceptor = traceInterceptor;
@@ -77,10 +81,16 @@ class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     this.channelInterceptor = channelInterceptor;
   }
 
+  /**
+   * The allowed origin is stated, not inferred: Spring's default compares {@code Origin} with the
+   * scheme, host and port of the request itself, and behind a proxy that ends TLS the request is
+   * plain {@code http}, so every browser handshake would be answered 403.
+   */
   @Override
   public void registerStompEndpoints(StompEndpointRegistry registry) {
     registry
         .addEndpoint("/ws")
+        .setAllowedOrigins(platformOrigin.origin())
         .addInterceptors(new SessionCookieHandshakeInterceptor(sessionCookies));
   }
 

@@ -233,11 +233,23 @@ class SeedDataIT extends PostgresIntegrationTest {
   }
 
   @Test
-  void nothingIsSeededOutsideTheLocalAndE2eProfiles() {
-    boot("test", bundlesDir.toString());
+  void outsideTheLocalAndE2eProfilesOfficialGamesAreDeployedAndNoTestUserExists()
+      throws IOException {
+    Files.write(bundlesDir.resolve(GAME_ID + ".zip"), TestBundles.validChessBundle("1.0.0"));
+
+    boot("production", bundlesDir.toString());
 
     assertThat(count("app_user")).isZero();
-    assertThat(count("game")).isZero();
+    assertThat(count("friendship") + count("friend_request") + count("notification")).isZero();
+    assertThat(
+            jdbcClient
+                .sql(
+                    "select gv.status from game g join game_version gv"
+                        + " on gv.version_id = g.active_version_id where g.game_id = :id")
+                .param("id", GAME_ID)
+                .query(String.class)
+                .single())
+        .isEqualTo("ACTIVE");
   }
 
   private ConfigurableApplicationContext boot(String profile, @Nullable String bundlesDirValue) {

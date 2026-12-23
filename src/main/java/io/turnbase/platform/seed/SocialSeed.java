@@ -2,6 +2,7 @@ package io.turnbase.platform.seed;
 
 import java.time.Duration;
 import java.util.UUID;
+import org.springframework.context.annotation.Profile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
@@ -10,8 +11,11 @@ import org.springframework.stereotype.Component;
  * alice}↔{@code bob} friends, {@code carol}'s request to {@code alice} pending, and the four
  * notification types the running system can produce, as one story. Fixed UUIDs throughout, so a
  * second start changes nothing.
+ *
+ * <p>The password is public, so the bean exists under {@code local} and {@code e2e} only.
  */
 @Component
+@Profile({"local", "e2e"})
 class SocialSeed {
 
   static final UUID ALICE = fixed(0xa1);

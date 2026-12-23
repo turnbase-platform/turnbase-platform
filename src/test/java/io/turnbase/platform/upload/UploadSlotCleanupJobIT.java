@@ -50,7 +50,11 @@ class UploadSlotCleanupJobIT extends PostgresIntegrationTest {
 
     ArtifactStoreProperties properties =
         new ArtifactStoreProperties(
-            MINIO.getS3URL(), ARTIFACT_BUCKET, MINIO.getUserName(), MINIO.getPassword());
+            MINIO.getS3URL(),
+            ARTIFACT_BUCKET,
+            "us-east-1",
+            MINIO.getUserName(),
+            MINIO.getPassword());
     S3Client s3Client =
         S3Client.builder()
             .endpointOverride(URI.create(properties.endpoint()))

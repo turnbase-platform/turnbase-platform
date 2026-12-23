@@ -27,7 +27,7 @@ public class ArtifactStoreConfig {
   public S3Client artifactStoreClient(ArtifactStoreProperties properties) {
     return S3Client.builder()
         .endpointOverride(URI.create(properties.endpoint()))
-        .region(Region.US_EAST_1)
+        .region(Region.of(properties.region()))
         .credentialsProvider(
             StaticCredentialsProvider.create(
                 AwsBasicCredentials.create(properties.accessKey(), properties.secretKey())))
@@ -39,7 +39,7 @@ public class ArtifactStoreConfig {
   public S3Presigner artifactStorePresigner(ArtifactStoreProperties properties) {
     return S3Presigner.builder()
         .endpointOverride(URI.create(properties.endpoint()))
-        .region(Region.US_EAST_1)
+        .region(Region.of(properties.region()))
         .credentialsProvider(
             StaticCredentialsProvider.create(
                 AwsBasicCredentials.create(properties.accessKey(), properties.secretKey())))

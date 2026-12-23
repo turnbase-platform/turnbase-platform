@@ -42,6 +42,7 @@ class ArtifactBucketReadinessCheckIT extends PostgresIntegrationTest {
               new ArtifactStoreProperties(
                   MINIO.getS3URL(),
                   "turnbase-bundles-present",
+                  "us-east-1",
                   MINIO.getUserName(),
                   MINIO.getPassword()));
 
@@ -56,7 +57,11 @@ class ArtifactBucketReadinessCheckIT extends PostgresIntegrationTest {
           new ArtifactBucketReadinessCheck(
               client,
               new ArtifactStoreProperties(
-                  MINIO.getS3URL(), "does-not-exist", MINIO.getUserName(), MINIO.getPassword()));
+                  MINIO.getS3URL(),
+                  "does-not-exist",
+                  "us-east-1",
+                  MINIO.getUserName(),
+                  MINIO.getPassword()));
 
       assertThatThrownBy(() -> check.run(new DefaultApplicationArguments()))
           .isInstanceOf(IllegalStateException.class)

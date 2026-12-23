@@ -1,0 +1,52 @@
+# Example for a hosted environment (hosted-environment.md): real names, HTTPS, databases run by somebody
+# else, and secrets that never pass through a values file. Copy it, replace every `example`, and install with
+#   helm upgrade --install turnbase deploy/helm/turnbase -f <your copy>
+# The chart's own PostgreSQL, Redis and MinIO are the default: leave out the blocks you do not need.
+
+origins:
+  platform: https://turnbase.example.com
+  # Another registrable domain than the platform's (ADR-0007), not a subdomain of it.
+  gameFrontendTemplate: "https://{gameId}.example-games.net"
+
+ingress:
+  className: nginx
+  platformHost: turnbase.example.com
+  gamesHost: "*.example-games.net"
+  # The Secrets hold the certificates; the wildcard one needs a DNS challenge if it comes from Let's Encrypt.
+  tls:
+    - secretName: turnbase-platform-tls
+      hosts: [turnbase.example.com]
+    - secretName: turnbase-games-tls
+      hosts: ["*.example-games.net"]
+
+# Images by commit, from the registry the pipelines push to.
+platform:
+  image: {repository: ghcr.io/turnbase-platform/platform, tag: example-commit}
+  existingSecret: turnbase-platform-secrets
+gamehost:
+  image: {repository: ghcr.io/turnbase-platform/game-host, tag: example-commit}
+  sandbox:
+    image: {repository: ghcr.io/turnbase-platform/turnbase-game-sandbox, tag: example-commit}
+  existingSecret: turnbase-gamehost-secrets
+frontend:
+  image: {repository: ghcr.io/turnbase-platform/frontend, tag: example-commit}
+
+postgres:
+  enabled: false
+  external:
+    host: postgres.example.internal
+redis:
+  enabled: false
+  external:
+    host: redis.example.internal
+    username: turnbase
+minio:
+  enabled: false
+  external:
+    endpoint: https://s3.example-region.example.com
+    region: example-region
+  bucket: turnbase-bundles
+
+observability:
+  grafana:
+    existingSecret: turnbase-grafana-secrets

@@ -1,4 +1,5 @@
 {{- if .Values.observability.enabled }}
+{{- if not .Values.observability.grafana.existingSecret }}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -9,6 +10,7 @@ type: Opaque
 stringData:
   GF_SECURITY_ADMIN_PASSWORD: {{ required "observability.grafana.adminPassword must be set — see values-local.secrets.example.yaml" .Values.observability.grafana.adminPassword | quote }}
 ---
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -97,7 +99,7 @@ spec:
           image: {{ .Values.observability.grafana.image }}
           envFrom:
             - secretRef:
-                name: {{ .Release.Name }}-grafana
+                name: {{ include "turnbase.secretName" (dict "component" "grafana" "values" .Values.observability.grafana "root" .) }}
           env:
             # observability.md §5: anonymous access stays off even locally — Grafana is
             # reachable from the whole LAN under compose; kept off here too rather than the

@@ -3,10 +3,13 @@ package io.turnbase.platform.common;
 import io.github.bucket4j.distributed.ExpirationAfterWriteStrategy;
 import io.github.bucket4j.distributed.proxy.ProxyManager;
 import io.github.bucket4j.redis.lettuce.Bucket4jLettuce;
+import io.lettuce.core.ClientOptions;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
+import io.lettuce.core.SslOptions;
 import java.time.Duration;
 import org.springframework.boot.data.redis.autoconfigure.DataRedisConnectionDetails;
+import org.springframework.boot.ssl.SslBundle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -38,11 +41,39 @@ class RedisRateLimiterConfig {
               + " (local-environment.md §7.9)");
     }
     RedisURI.Builder uri = RedisURI.Builder.redis(standalone.getHost(), standalone.getPort());
+    String username = connectionDetails.getUsername();
     String password = connectionDetails.getPassword();
     if (password != null) {
-      uri.withPassword(password.toCharArray());
+      if (username != null) {
+        uri.withAuthentication(username, password.toCharArray());
+      } else {
+        uri.withPassword(password.toCharArray());
+      }
     }
-    return RedisClient.create(uri.build());
+    // Present when spring.data.redis.ssl.enabled is on or spring.data.redis.ssl.bundle is set.
+    SslBundle sslBundle = connectionDetails.getSslBundle();
+    RedisClient client = RedisClient.create(uri.withSsl(sslBundle != null).build());
+    if (sslBundle != null) {
+      client.setOptions(ClientOptions.builder().sslOptions(sslOptions(sslBundle)).build());
+    }
+    return client;
+  }
+
+  /** The same mapping Spring Boot applies to its own Lettuce client. */
+  private static SslOptions sslOptions(SslBundle bundle) {
+    SslOptions.Builder options =
+        SslOptions.builder()
+            .keyManager(bundle.getManagers().getKeyManagerFactory())
+            .trustManager(bundle.getManagers().getTrustManagerFactory());
+    String[] ciphers = bundle.getOptions().getCiphers();
+    if (ciphers != null) {
+      options.cipherSuites(ciphers);
+    }
+    String[] protocols = bundle.getOptions().getEnabledProtocols();
+    if (protocols != null) {
+      options.protocols(protocols);
+    }
+    return options.build();
   }
 
   @Bean

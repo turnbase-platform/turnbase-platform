@@ -7,10 +7,16 @@ metadata:
     {{- include "turnbase.labels" . | nindent 4 }}
   annotations:
     # local-environment.md §4: the default 60s proxy-read-timeout closes an idle WebSocket the
-    # STOMP heartbeat interval considers perfectly healthy.
-    nginx.ingress.kubernetes.io/proxy-read-timeout: {{ .Values.ingress.proxyReadTimeoutSeconds | quote }}
+    # STOMP heartbeat interval considers perfectly healthy. Only ingress-nginx reads this annotation.
+    # `ingress.annotations` is added to it, and wins.
+    {{- $defaults := dict "nginx.ingress.kubernetes.io/proxy-read-timeout" (.Values.ingress.proxyReadTimeoutSeconds | toString) }}
+    {{- toYaml (mergeOverwrite $defaults (deepCopy (.Values.ingress.annotations | default dict))) | nindent 4 }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   rules:
     # The platform origin is the Frontend Service (IMP-GATE-74): it serves the shell and proxies
     # /api, /ws and the two OAuth redirects to the monolith. The games origin goes straight to

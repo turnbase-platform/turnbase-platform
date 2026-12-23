@@ -1,3 +1,4 @@
+{{- if .Values.redis.enabled }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -41,7 +42,7 @@ spec:
             {{- toYaml .Values.redis.resources | nindent 12 }}
           envFrom:
             - secretRef:
-                name: {{ .Release.Name }}-redis
+                name: {{ include "turnbase.secretName" (dict "component" "redis" "values" .Values.redis "root" .) }}
           volumeMounts:
             - name: data
               mountPath: /data
@@ -59,3 +60,4 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-redis-data
+{{- end }}

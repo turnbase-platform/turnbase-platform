@@ -113,6 +113,51 @@ class WebSocketIT extends PostgresIntegrationTest {
     session.disconnect();
   }
 
+  /**
+   * {@code IMP-M22-12}: behind a proxy that ends TLS the request arrives as plain {@code http} on
+   * an internal name, so the browser's {@code Origin} never equals the request's own. Here the
+   * configured origin differs from {@code 127.0.0.1:port} in the same way.
+   */
+  @Test
+  void aHandshakeFromThePlatformOriginIsAcceptedWhateverAddressTheRequestReached()
+      throws Exception {
+    String platformOrigin =
+        context().getEnvironment().getRequiredProperty("turnbase.platform.origin");
+    assertThat(platformOrigin).isNotEqualTo(baseUrl);
+
+    StompSession session =
+        newStompClient()
+            .connectAsync(
+                wsUrl,
+                handshakeHeaders(mintGuestCookie(), platformOrigin),
+                new StompSessionHandlerAdapter() {})
+            .get(5, TimeUnit.SECONDS);
+
+    assertThat(session.isConnected()).isTrue();
+    session.disconnect();
+  }
+
+  @Test
+  void aHandshakeFromAnotherOriginIsRefusedEvenWithAValidCookie() {
+    CompletableFuture<StompSession> future =
+        newStompClient()
+            .connectAsync(
+                wsUrl,
+                handshakeHeaders(mintGuestCookie(), "https://evil.example"),
+                new StompSessionHandlerAdapter() {});
+
+    assertThatThrownBy(() -> future.get(5, TimeUnit.SECONDS))
+        .isInstanceOf(ExecutionException.class)
+        .hasStackTraceContaining("403");
+  }
+
+  private static WebSocketHttpHeaders handshakeHeaders(String cookie, String origin) {
+    WebSocketHttpHeaders headers = new WebSocketHttpHeaders();
+    headers.add(HttpHeaders.COOKIE, cookie);
+    headers.setOrigin(origin);
+    return headers;
+  }
+
   @Test
   void subscribingToARoomYouAreNotAMemberOfIsSilentlyDropped() throws Exception {
     String hostCookie = mintGuestCookie();

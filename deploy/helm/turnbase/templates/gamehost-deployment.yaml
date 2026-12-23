@@ -92,7 +92,7 @@ spec:
             - configMapRef:
                 name: {{ .Release.Name }}-gamehost
             - secretRef:
-                name: {{ .Release.Name }}-gamehost
+                name: {{ include "turnbase.secretName" (dict "component" "gamehost" "values" .Values.gamehost "root" .) }}
           env:
             # orchestration-gamehost-protocol.md "Addressing the Game Host pods": the pod IP, which
             # the Platform can dial directly. No port: the Game Host completes it with grpc.port

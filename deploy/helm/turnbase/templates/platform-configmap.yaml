@@ -5,24 +5,28 @@ metadata:
   labels:
     {{- include "turnbase.labels" . | nindent 4 }}
 data:
-  SPRING_PROFILES_ACTIVE: "local"
+  SPRING_PROFILES_ACTIVE: {{ .Values.springProfile | quote }}
+  {{- if .Values.postgres.enabled }}
   SPRING_DATASOURCE_URL: "jdbc:postgresql://{{ .Release.Name }}-postgres:5432/{{ .Values.postgres.database }}"
+  {{- else }}
+  {{- with .Values.postgres.external }}
+  SPRING_DATASOURCE_URL: "jdbc:postgresql://{{ required "postgres.external.host must be set when postgres.enabled is false" .host }}:{{ .port }}/{{ $.Values.postgres.database }}{{ with .parameters }}?{{ . }}{{ end }}"
+  {{- end }}
+  {{- end }}
   SPRING_DATASOURCE_USERNAME: {{ .Values.postgres.appUser | quote }}
   SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: {{ .Values.platform.db.poolMaxSize | quote }}
-  SPRING_DATA_REDIS_HOST: "{{ .Release.Name }}-redis"
-  SPRING_DATA_REDIS_PORT: "6379"
+  {{- include "turnbase.sharedStoresEnv" . | trim | nindent 2 }}
   MANAGEMENT_SERVER_PORT: {{ .Values.platform.managementPort | quote }}
   # No MANAGEMENT_SERVER_ADDRESS: unset in every profile (local-environment.md §1, IMP-GATE-14).
   # A kubelet probes the pod IP directly, so binding this to 127.0.0.1 would fail every
   # readiness probe.
-  TURNBASE_PLATFORM_ORIGIN: {{ .Values.origins.platform | quote }}
-  TURNBASE_GAME_FRONTEND_ORIGIN_TEMPLATE: {{ .Values.origins.gameFrontendTemplate | quote }}
-  TURNBASE_ARTIFACT_STORE_ENDPOINT: "http://{{ .Release.Name }}-minio:9000"
-  TURNBASE_ARTIFACT_STORE_BUCKET: {{ .Values.minio.bucket | quote }}
+  TURNBASE_PLATFORM_ORIGIN: {{ include "turnbase.origin" (dict "name" "platform" "root" .) | quote }}
+  TURNBASE_GAME_FRONTEND_ORIGIN_TEMPLATE: {{ include "turnbase.origin" (dict "name" "gameFrontendTemplate" "root" .) | quote }}
+  TURNBASE_SECURITY_TRUSTED_PROXIES: {{ .Values.trustedProxies | quote }}
   # What the launcher beside each Game Host takes (gamehost-deployment.yaml).
   TURNBASE_ORCHESTRATION_MAX_SESSIONS_PER_HOST: {{ .Values.gamehost.sandbox.maxRooms | quote }}
-  # IMP-GATE-16: this chart runs the identical `local` Spring profile compose does, so profile
-  # cannot be the switch between generating a JWT key set and requiring one. `true` here is what
+  # IMP-GATE-16: this chart can run the same `local` Spring profile compose does, so the profile
+  # is not the switch between generating a JWT key set and requiring one. `true` here is what
   # makes it required — the HPA below can run more than one replica, and a self-generated key is
   # only correct for exactly one.
   TURNBASE_JWT_KEY_SET_REQUIRED: "true"

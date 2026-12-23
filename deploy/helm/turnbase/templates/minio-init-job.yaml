@@ -1,3 +1,4 @@
+{{- if .Values.minio.enabled }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -28,7 +29,7 @@ spec:
           image: {{ .Values.minio.mcImage }}
           envFrom:
             - secretRef:
-                name: {{ .Release.Name }}-minio
+                name: {{ include "turnbase.secretName" (dict "component" "minio" "values" .Values.minio "root" .) }}
           env:
             - name: TURNBASE_ARTIFACT_STORE_BUCKET
               value: {{ .Values.minio.bucket | quote }}
@@ -37,12 +38,12 @@ spec:
             - name: TURNBASE_ARTIFACT_STORE_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-platform
+                  name: {{ include "turnbase.secretName" (dict "component" "platform" "values" .Values.platform "root" .) }}
                   key: TURNBASE_ARTIFACT_STORE_ACCESS_KEY
             - name: TURNBASE_ARTIFACT_STORE_SECRET_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-platform
+                  name: {{ include "turnbase.secretName" (dict "component" "platform" "values" .Values.platform "root" .) }}
                   key: TURNBASE_ARTIFACT_STORE_SECRET_KEY
           volumeMounts:
             - name: policy
@@ -68,3 +69,4 @@ spec:
         - name: policy
           configMap:
             name: {{ .Release.Name }}-minio-policy
+{{- end }}

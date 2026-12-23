@@ -46,7 +46,7 @@ spec:
             - configMapRef:
                 name: {{ .Release.Name }}-platform
             - secretRef:
-                name: {{ .Release.Name }}-platform
+                name: {{ include "turnbase.secretName" (dict "component" "platform" "values" .Values.platform "root" .) }}
           # Container env wins over envFrom: the override hook (load-testing.md A1).
           env:
             # IMP-M18-09: the instance name carries the pod's address (PodIdentity), which is what
@@ -77,16 +77,26 @@ spec:
             failureThreshold: 6
           resources:
             {{- toYaml .Values.platform.resources | nindent 12 }}
-          {{- if .Values.platform.seed.bundlesHostPath }}
+          {{- if or .Values.platform.seed.bundlesHostPath .Values.platform.extraVolumeMounts }}
           volumeMounts:
+            {{- if .Values.platform.seed.bundlesHostPath }}
             - name: seed-bundles
               mountPath: /seed/bundles
               readOnly: true
+            {{- end }}
+            {{- with .Values.platform.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           {{- end }}
-      {{- if .Values.platform.seed.bundlesHostPath }}
+      {{- if or .Values.platform.seed.bundlesHostPath .Values.platform.extraVolumes }}
       volumes:
+        {{- if .Values.platform.seed.bundlesHostPath }}
         - name: seed-bundles
           hostPath:
             path: {{ .Values.platform.seed.bundlesHostPath | quote }}
             type: Directory
+        {{- end }}
+        {{- with .Values.platform.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- end }}

@@ -4,7 +4,17 @@
 #
 # No secret below has a working default (secrets-and-configuration.md §2: a default that works
 # is a default that reaches production). Supply real values via a separate, git-ignored file —
-# see values-local.secrets.example.yaml — never by editing this file or values-local.yaml.
+# see values-local.secrets.example.yaml — never by editing this file or values-local.yaml, or name an
+# `existingSecret`. A hosted environment starts from values-hosted.example.yaml (hosted-environment.md).
+
+# Spring profile of the platform and the Game Host. `local` also seeds users with a known password
+# (local-environment.md §6), so only values-local.yaml asks for it.
+springProfile: production
+
+# Comma-separated CIDRs whose X-Forwarded-For header counts: the pod network, where the ingress controller
+# runs. Read by the frontend's proxy and the platform (rate-limiting.md "Client identity"). The ingress must
+# see the client's own address, or all users share one limit.
+trustedProxies: 10.0.0.0/8,172.16.0.0/12
 
 ingress:
   enabled: true
@@ -14,6 +24,10 @@ ingress:
   # local-environment.md §4: raised well above the STOMP heartbeat interval, because the
   # default 60s closes an idle WebSocket the protocol considers healthy.
   proxyReadTimeoutSeconds: 3600
+  # Added to the annotation above, and wins over it. For cert-manager, or another ingress controller.
+  annotations: {}
+  # The Ingress's own `tls` list ({secretName, hosts}). `origins` must then be https.
+  tls: []
 
 # local-environment.md §7.7. One source for both the monolith's `turnbase.platform.origin` /
 # `turnbase.game-frontend.origin-template` and the Frontend container's copy of them — the two
@@ -46,10 +60,15 @@ platform:
   # Extra container env entries ({name, value} or {name, valueFrom}); they win over the ConfigMap.
   # The load-test overlay (load-testing.md A1) uses it for SPRING_PROFILES_ACTIVE.
   extraEnv: []
+  # Raw pod volumes and container mounts, for instance the CA certificate of an external PostgreSQL.
+  extraVolumes: []
+  extraVolumeMounts: []
+  # Name of a Secret made beforehand, used instead of the one this chart creates. Keys: as in templates/platform-secret.yaml.
+  existingSecret: ""
   # local-environment.md §6 (IMP-GATE-71, IMP-M3-10): directory of `<gameId>.zip` official-game
-  # bundles the seeder uploads under the `local` profile. Empty = none mounted, no games seeded.
-  # A hostPath, so it only means something on the single-node Docker Desktop cluster; set it in
-  # values-local.yaml to the absolute path of target/seed-bundles of the turnbase repository (scripts/seed-bundles.sh).
+  # bundles the platform deploys when it starts, in every profile. Empty = none mounted, no games
+  # deployed. A hostPath, so it needs a cluster whose platform node has the directory; locally, set it
+  # in values-local.yaml to the absolute path of target/seed-bundles of the turnbase repository (scripts/seed-bundles.sh).
   seed:
     bundlesHostPath: ""
   autoscaling:
@@ -76,6 +95,8 @@ gamehost:
   resources: {}
   # As platform.extraEnv.
   extraEnv: []
+  # Name of a Secret made beforehand, used instead of the one this chart creates. Keys: as in templates/gamehost-secret.yaml.
+  existingSecret: ""
   # Seconds between SIGTERM and SIGKILL: the drain period (TURNBASE_GAMEHOST_DRAIN_PERIOD, 30s) plus the
   # gRPC server's wait for calls in flight.
   terminationGracePeriodSeconds: 90
@@ -119,6 +140,18 @@ gamehost:
     behavior: {}
 
 postgres:
+  # false: use `external` and create nothing here. `database` and `appUser` still apply; the database, the
+  # role and three extensions must exist beforehand (hosted-environment.md).
+  enabled: true
+  external:
+    host: ""
+    port: 5432
+    # Appended to the JDBC URL. `require` encrypts but does not check who answers: use
+    # sslmode=verify-full&sslrootcert=<path> with the provider's CA (platform.extraVolumes) where it has one.
+    parameters: sslmode=require
+  # Name of a Secret made beforehand, used instead of the one this chart creates. Keys: as in templates/postgres-secret.yaml.
+  # POSTGRES_USER and POSTGRES_DB must equal `ownerUser` and `database`.
+  existingSecret: ""
   image: postgres:16-alpine
   database: turnbase
   ownerUser: turnbase_owner
@@ -151,6 +184,16 @@ postgres:
     storageClassName: ""
 
 redis:
+  # false: use `external` and create nothing here. It must run with maxmemory-policy noeviction
+  # (ADR-0008) and without cluster mode.
+  enabled: true
+  external:
+    host: ""
+    port: 6379
+    username: ""
+    tls: true
+  # Name of a Secret made beforehand, used instead of the one this chart creates. Keys: TURNBASE_REDIS_PASSWORD.
+  existingSecret: ""
   image: redis:7-alpine
   password: ""
   # As postgres.resources.
@@ -162,6 +205,15 @@ redis:
     storageClassName: ""
 
 minio:
+  # false: use the S3-compatible store in `external` and create nothing here. `bucket` still applies; it
+  # must exist, private, with a credential limited to it (templates/minio-policy-configmap.yaml).
+  enabled: true
+  external:
+    # With the scheme, without the bucket.
+    endpoint: ""
+    region: us-east-1
+  # Name of a Secret made beforehand, used instead of the one this chart creates. Keys: MINIO_ROOT_USER, MINIO_ROOT_PASSWORD.
+  existingSecret: ""
   image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
   mcImage: pgsty/mc:RELEASE.2026-09-16T00-00-00Z
   rootUser: ""
@@ -203,6 +255,8 @@ observability:
   grafana:
     image: grafana/grafana:13.2.1
     adminPassword: ""
+    # Name of a Secret made beforehand, used instead of the one this chart creates. Keys: GF_SECURITY_ADMIN_PASSWORD.
+    existingSecret: ""
     storage:
       size: 1Gi
       storageClassName: ""

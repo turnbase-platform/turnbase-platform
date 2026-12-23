@@ -1,3 +1,4 @@
+{{- if .Values.minio.enabled }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -26,7 +27,7 @@ spec:
               containerPort: 9001
           envFrom:
             - secretRef:
-                name: {{ .Release.Name }}-minio
+                name: {{ include "turnbase.secretName" (dict "component" "minio" "values" .Values.minio "root" .) }}
           volumeMounts:
             - name: data
               mountPath: /data
@@ -46,3 +47,4 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-minio-data
+{{- end }}

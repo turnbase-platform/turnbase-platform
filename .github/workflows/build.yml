@@ -35,6 +35,10 @@ jobs:
           java-version: '21'
           cache: maven
 
+      - name: Helm chart
+        # Renders the chart as a local and as a hosted installation (IMP-M22-12); the runner ships helm.
+        run: deploy/helm/test/render-test.sh
+
       - name: Verify
         # Spotless runs at validate, Error Prone and NullAway during compile, the Modulith
         # verification test and JaCoCo's merged check at verify — this one command is the

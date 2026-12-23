@@ -28,6 +28,10 @@ EXPOSE 8080 8081
 # this agent. management.otlp.tracing.endpoint/management.tracing.sampling.probability
 # (application.yml) carry the same two values for Micrometer's own tracer — the agent's
 # variables are the ones that decide where spans from its own auto-instrumentation land.
+# IMP-M22-12: application.yml's own default is `local`, for a developer's IDE, and `local` seeds users
+# with a known password. An image must never do that unless the deployment asks for it.
+ENV SPRING_PROFILES_ACTIVE=production
+
 ENV JAVA_TOOL_OPTIONS="-javaagent:/opt/opentelemetry-javaagent.jar" \
     OTEL_SERVICE_NAME=platform \
     OTEL_EXPORTER_OTLP_ENDPOINT=http://tempo:4317 \

@@ -20,7 +20,8 @@ class ArtifactBucketReadinessCheckTest {
 
   private final S3Client s3Client = mock(S3Client.class);
   private final ArtifactStoreProperties properties =
-      new ArtifactStoreProperties("http://minio:9000", "turnbase-bundles", "key", "secret");
+      new ArtifactStoreProperties(
+          "http://minio:9000", "turnbase-bundles", "us-east-1", "key", "secret");
   private final ArtifactBucketReadinessCheck check =
       new ArtifactBucketReadinessCheck(s3Client, properties);
 

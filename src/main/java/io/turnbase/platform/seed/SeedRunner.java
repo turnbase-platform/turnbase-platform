@@ -1,29 +1,29 @@
 package io.turnbase.platform.seed;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * {@code local-environment.md} §6 — {@code local} and {@code e2e} only, never a migration ({@code
- * schema-migrations.md} §7).
+ * {@code local-environment.md} §6 — never a migration ({@code schema-migrations.md} §7). The test
+ * users exist under {@code local} and {@code e2e} only; official games are deployed in any profile,
+ * when {@code turnbase.seed.bundles-dir} names them.
  */
 @Component
-@Profile({"local", "e2e"})
 class SeedRunner implements ApplicationRunner {
 
-  private final SocialSeed socialSeed;
+  private final ObjectProvider<SocialSeed> socialSeed;
   private final GameBundleSeeder gameBundleSeeder;
 
-  SeedRunner(SocialSeed socialSeed, GameBundleSeeder gameBundleSeeder) {
+  SeedRunner(ObjectProvider<SocialSeed> socialSeed, GameBundleSeeder gameBundleSeeder) {
     this.socialSeed = socialSeed;
     this.gameBundleSeeder = gameBundleSeeder;
   }
 
   @Override
   public void run(ApplicationArguments args) throws Exception {
-    socialSeed.apply();
+    socialSeed.ifAvailable(SocialSeed::apply);
     gameBundleSeeder.apply();
   }
 }
