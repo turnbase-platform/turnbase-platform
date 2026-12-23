@@ -196,6 +196,23 @@ jobs:
           TURNBASE_FRONTEND_DIR: ${{ github.workspace }}/turnbase-frontend
         run: make e2e
 
+  infrastructure:
+    # Checks only (IMP-M22-13): no plan, no apply, and no OVHcloud credentials in this repository.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: opentofu/setup-opentofu@v2.0.2
+        with:
+          tofu_version: 1.13.13
+          tofu_wrapper: false
+
+      - name: OpenTofu templates
+        run: deploy/tofu/test/check.sh
+
   # IMP-M21-03 (D7): the gitleaks CLI over the full history, pinned. Not gitleaks-action, which
   # needs a licence key for organisation repositories.
   secrets:

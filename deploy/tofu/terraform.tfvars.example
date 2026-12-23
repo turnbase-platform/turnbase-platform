@@ -1,0 +1,13 @@
+# Copy to terraform.tfvars, which git ignores. No secret belongs in it: credentials and the state
+# passphrase come from the environment (README.md).
+
+ovh_subsidiary   = "IE"
+cloud_project_id = "0123456789abcdef0123456789abcdef"
+
+platform = { zone = "example.com", subdomain = "turnbase" }
+games    = { zone = "example-games.net" }
+
+backup = { bucket = "example-turnbase-backups" }
+
+# The defaults, a VPS-2 in Gravelines with backups in Germany:
+# server = { model = 2, datacenter = "GRA", os = "Ubuntu 24.04" }
