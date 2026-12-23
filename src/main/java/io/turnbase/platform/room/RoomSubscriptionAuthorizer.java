@@ -144,7 +144,10 @@ class RoomSubscriptionAuthorizer implements SubscriptionAuthorizer {
     return new SubscriptionDecision.RejectWithError(
         "ROOM_UNAVAILABLE_RETRY",
         "The room's owning instance is not currently reachable. Retry shortly.",
-        RETRY_AFTER_MS);
+        RETRY_AFTER_MS,
+        outcome instanceof RoomOwnershipService.ClaimOutcome.Redirect redirect
+            ? redirect.ownerPodId()
+            : null);
   }
 
   /**

@@ -15,7 +15,6 @@ import java.util.concurrent.TimeUnit;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -23,10 +22,13 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The read-only catch-up path ({@code websocket.md} § Catch-up: the sync flow): ask the routed Game
- * Host what one viewer sees now. It allocates no sequence, writes no key and moves no watermark,
- * and a failure here never counts toward the retry limit (FR-RESP-005) — it fails the attaching
- * client only. The Game Host serves the call under its own per-session single-flight lock, which is
- * what makes {@code asOfSequence} truthful.
+ * Host what one viewer sees now. It allocates no sequence and moves no watermark, and a failure
+ * here never counts toward the retry limit (FR-RESP-005) — it fails the attaching client only. The
+ * Game Host serves the call under its own per-session single-flight lock, which is what makes
+ * {@code asOfSequence} truthful.
+ *
+ * <p>The first thing a player does after a reconnect is sync, so a sync that finds the host gone
+ * moves the session to another one, as an input does, and asks there.
  */
 @Service
 public class GameSyncService {
@@ -44,22 +46,22 @@ public class GameSyncService {
   }
 
   private final HostRegistry registry;
+  private final SessionRouting routing;
   private final GameHostChannels channels;
-  private final StringRedisTemplate redis;
   private final OrchestrationProperties properties;
   private final GameLogStore logStore;
   private final JsonMapper objectMapper;
 
   GameSyncService(
       HostRegistry registry,
+      SessionRouting routing,
       GameHostChannels channels,
-      StringRedisTemplate redis,
       OrchestrationProperties properties,
       GameLogStore logStore,
       JsonMapper objectMapper) {
     this.registry = registry;
+    this.routing = routing;
     this.channels = channels;
-    this.redis = redis;
     this.properties = properties;
     this.logStore = logStore;
     this.objectMapper = objectMapper;
@@ -70,12 +72,6 @@ public class GameSyncService {
    * @throws ResyncFailedException when no host can answer or the game's {@code onResync} failed
    */
   public Snapshot sync(UUID sessionId, @Nullable PlayerRef viewer) {
-    String instanceId = redis.opsForValue().get("routing:" + sessionId);
-    Optional<String> address =
-        instanceId == null ? Optional.empty() : registry.addressOf(instanceId);
-    if (address.isEmpty()) {
-      throw new ResyncFailedException("no host serves session " + sessionId);
-    }
     ResyncRequest.Builder request =
         ResyncRequest.newBuilder()
             .setSessionId(sessionId.toString())
@@ -84,18 +80,20 @@ public class GameSyncService {
     if (viewer != null) {
       request.setViewer(viewer);
     }
-    ResyncResponse response;
-    try {
-      response =
-          GameHostServiceGrpc.newBlockingStub(channels.forAddress(address.get()))
-              .withDeadlineAfter(properties.dispatchDeadline().toMillis(), TimeUnit.MILLISECONDS)
-              .resync(request.build());
-    } catch (StatusRuntimeException e) {
-      if (e.getStatus().getCode() == Status.Code.UNAVAILABLE) {
-        channels.discard(address.get());
-      }
-      throw new ResyncFailedException("Resync failed with " + e.getStatus().getCode());
+    String instanceId = routing.instanceOf(sessionId);
+    if (instanceId == null) {
+      throw new ResyncFailedException("no host serves session " + sessionId);
     }
+    Optional<ResyncResponse> answer = ask(instanceId, request.build());
+    if (answer.isEmpty()) {
+      answer =
+          routing
+              .moveOff(sessionId, instanceId)
+              .flatMap(replacement -> ask(replacement, request.build()));
+    }
+    ResyncResponse response =
+        answer.orElseThrow(
+            () -> new ResyncFailedException("no reachable host for session " + sessionId));
     if (response.getStatus() != ProcessStatus.PROCESS_STATUS_OK) {
       // The message is game-supplied: logged, never sent to a client.
       log.warn(
@@ -106,6 +104,26 @@ public class GameSyncService {
       throw new ResyncFailedException("onResync failed");
     }
     return new Snapshot(response.getAsOfSequence(), view(response), logStore.read(sessionId));
+  }
+
+  /** The host's answer; empty when that host is gone, which is the one failure worth moving for. */
+  private Optional<ResyncResponse> ask(String instanceId, ResyncRequest request) {
+    Optional<String> address = registry.addressOf(instanceId);
+    if (address.isEmpty()) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(
+          GameHostServiceGrpc.newBlockingStub(channels.forAddress(address.get()))
+              .withDeadlineAfter(properties.dispatchDeadline().toMillis(), TimeUnit.MILLISECONDS)
+              .resync(request));
+    } catch (StatusRuntimeException e) {
+      if (e.getStatus().getCode() == Status.Code.UNAVAILABLE) {
+        channels.discard(address.get());
+        return Optional.empty();
+      }
+      throw new ResyncFailedException("Resync failed with " + e.getStatus().getCode());
+    }
   }
 
   private JsonNode view(ResyncResponse response) {

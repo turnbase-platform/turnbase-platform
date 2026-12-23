@@ -74,6 +74,7 @@ public class GameInputService {
   public static final int MAX_OVERTAKEN = 3;
 
   private final HostRegistry registry;
+  private final SessionRouting routing;
   private final GameHostChannels channels;
   private final StringRedisTemplate redis;
   private final OrchestrationProperties properties;
@@ -88,6 +89,7 @@ public class GameInputService {
 
   GameInputService(
       HostRegistry registry,
+      SessionRouting routing,
       GameHostChannels channels,
       StringRedisTemplate redis,
       OrchestrationProperties properties,
@@ -99,6 +101,7 @@ public class GameInputService {
       SessionFailureListener sessionFailure,
       @Value("${turnbase.gamehost.retry-limit:3}") int retryLimit) {
     this.registry = registry;
+    this.routing = routing;
     this.channels = channels;
     this.redis = redis;
     this.properties = properties;
@@ -161,15 +164,14 @@ public class GameInputService {
 
   private Result processDetailed(ProcessInputRequest request) {
     UUID sessionId = UUID.fromString(request.getSessionId());
-    String instanceId = redis.opsForValue().get("routing:" + sessionId);
+    String instanceId = routing.instanceOf(sessionId);
     if (instanceId == null) {
       return new Result(Outcome.SESSION_NOT_FOUND, null);
     }
     Optional<String> address = registry.addressOf(instanceId);
     if (address.isEmpty()) {
       log.warn("Host {} of sessionId={} is gone; input left for retry", instanceId, sessionId);
-      reassign(sessionId, instanceId);
-      return infrastructure(failedAttempt(sessionId, Outcome.RETRY), sessionId);
+      return infrastructure(hostLost(sessionId, instanceId), sessionId);
     }
     ProcessResult result;
     try {
@@ -307,27 +309,15 @@ public class GameInputService {
   }
 
   /**
-   * FR-ORCH-005: the routed host is unreachable, so route the session to another. The next attempt
-   * of the same sequence finds the session record in Redis and the new host restores it (§9.3). The
-   * game key is what {@code gamekey:} exists to supply; with no other host the routing stays put
-   * and the attempt is retried.
+   * FR-ORCH-005: the routed host is unreachable, so the session moves to another; the next attempt
+   * restores it there. Each lost host counts once toward the retry limit (§9.4), however often the
+   * session is tried while no other host can take it.
    */
-  private void reassign(UUID sessionId, String failedInstance) {
-    registry.quarantine(failedInstance, properties.leaseTtl());
-    String gameKey = redis.opsForValue().get("gamekey:" + sessionId);
-    int colon = gameKey == null ? -1 : gameKey.indexOf(':');
-    if (colon < 0) {
-      return;
-    }
-    Optional<String> replacement =
-        registry.selectHost(
-            gameKey.substring(0, colon), gameKey.substring(colon + 1), failedInstance);
-    if (replacement.isEmpty()) {
-      log.warn("No host to reassign sessionId={} from {}", sessionId, failedInstance);
-      return;
-    }
-    redis.opsForValue().set("routing:" + sessionId, replacement.get(), HostRegistry.KEY_TTL);
-    log.warn("Reassigned sessionId={} from {} to {}", sessionId, failedInstance, replacement.get());
+  private Outcome hostLost(UUID sessionId, String failedInstance) {
+    routing.moveOff(sessionId, failedInstance);
+    return routing.firstLossOf(sessionId, failedInstance)
+        ? failedAttempt(sessionId, Outcome.RETRY)
+        : Outcome.RETRY;
   }
 
   /**
@@ -359,8 +349,7 @@ public class GameInputService {
       case FAILED_PRECONDITION, RESOURCE_EXHAUSTED -> Outcome.SESSION_FAILED;
       case UNAVAILABLE -> {
         channels.discard(address);
-        reassign(sessionId, routedInstance);
-        yield failedAttempt(sessionId, Outcome.RETRY);
+        yield hostLost(sessionId, routedInstance);
       }
       default -> failedAttempt(sessionId, Outcome.RETRY);
     };

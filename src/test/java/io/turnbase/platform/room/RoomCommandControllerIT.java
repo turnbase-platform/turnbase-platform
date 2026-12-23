@@ -508,6 +508,43 @@ class RoomCommandControllerIT extends PostgresIntegrationTest {
     }
   }
 
+  /**
+   * {@code room-websocket.md} § Error codes: a socket that landed on an instance that does not own
+   * the room is told which one does, so the client reconnects there instead of guessing.
+   */
+  @Test
+  void aSubscriptionRefusedByANonOwnerNamesTheOwner() throws Exception {
+    String cookie = mintGuestCookie();
+    UUID roomId = createPublicRoom(cookie, seedGame());
+    String owner = "other@10-0-0-9:" + UUID.randomUUID();
+    StringRedisTemplate redis = context().getBean(StringRedisTemplate.class);
+    redis.opsForValue().set("pod:" + owner + ":alive", "1");
+    redis.opsForValue().set("room:" + roomId + ":pod", owner);
+    try {
+      WebSocketStompClient client = new WebSocketStompClient(new StandardWebSocketClient());
+      client.setMessageConverter(new MappingJackson2MessageConverter());
+      WebSocketHttpHeaders handshake = new WebSocketHttpHeaders();
+      handshake.add(HttpHeaders.COOKIE, cookie);
+      StompSession session =
+          client
+              .connectAsync(wsUrl, handshake, new StompSessionHandlerAdapter() {})
+              .get(5, TimeUnit.SECONDS);
+      BlockingQueue<Map<String, Object>> errors = new LinkedBlockingQueue<>();
+      // First, as the browser does: the refusal is sent while the room SUBSCRIBE is being handled.
+      subscribe(session, "/user/queue/errors", errors);
+      subscribe(session, "/topic/room." + roomId, new LinkedBlockingQueue<>());
+
+      Map<String, Object> refusal = poll(errors);
+      assertThat(errorCode(refusal)).isEqualTo("ROOM_UNAVAILABLE_RETRY");
+      Map<?, ?> payload = (Map<?, ?>) Objects.requireNonNull(refusal.get("payload"));
+      assertThat(payload.get("instance")).isEqualTo(owner);
+      assertThat(payload.get("retryAfterMs")).isEqualTo(2000);
+      session.disconnect();
+    } finally {
+      redis.delete(List.of("pod:" + owner + ":alive", "room:" + roomId + ":pod"));
+    }
+  }
+
   private Map<String, Object> poll(BlockingQueue<Map<String, Object>> queue) throws Exception {
     Map<String, Object> message = queue.poll(5, TimeUnit.SECONDS);
     return Objects.requireNonNull(message, "expected a message but none arrived");

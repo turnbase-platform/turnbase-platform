@@ -12,6 +12,8 @@ import io.turnbase.grpc.gamehost.v1.ProcessInputRequest;
 import io.turnbase.grpc.gamehost.v1.ProcessInputResponse;
 import io.turnbase.grpc.gamehost.v1.ProcessResult;
 import io.turnbase.grpc.gamehost.v1.ProcessStatus;
+import io.turnbase.grpc.gamehost.v1.ResyncRequest;
+import io.turnbase.grpc.gamehost.v1.ResyncResponse;
 import io.turnbase.platform.PostgresIntegrationTest;
 import io.turnbase.platform.TurnBaseApplication;
 import java.nio.file.Files;
@@ -118,6 +120,21 @@ class HostFailureReassignmentIT extends PostgresIntegrationTest {
                       calls.incrementAndGet();
                       handle(request, out);
                     }
+
+                    @Override
+                    public void resync(ResyncRequest request, StreamObserver<ResyncResponse> out) {
+                      calls.incrementAndGet();
+                      UUID session = UUID.fromString(request.getSessionId());
+                      out.onNext(
+                          ResyncResponse.newBuilder()
+                              .setStatus(ProcessStatus.PROCESS_STATUS_OK)
+                              .setAsOfSequence(
+                                  LAST_APPLIED
+                                      .computeIfAbsent(session, s -> new AtomicLong())
+                                      .get())
+                              .build());
+                      out.onCompleted();
+                    }
                   })
               .build()
               .start();
@@ -169,6 +186,7 @@ class HostFailureReassignmentIT extends PostgresIntegrationTest {
   /** The scenario's view of the running system. */
   static final class Env {
     final GameInputService inputs;
+    final GameSyncService syncs;
     final HostRegistry registry;
     final StringRedisTemplate redis;
     final List<Host> hosts = new ArrayList<>();
@@ -176,8 +194,13 @@ class HostFailureReassignmentIT extends PostgresIntegrationTest {
     final Map<UUID, Object> dispatchLocks = new ConcurrentHashMap<>();
     long killedAtNanos;
 
-    Env(GameInputService inputs, HostRegistry registry, StringRedisTemplate redis) {
+    Env(
+        GameInputService inputs,
+        GameSyncService syncs,
+        HostRegistry registry,
+        StringRedisTemplate redis) {
       this.inputs = inputs;
+      this.syncs = syncs;
       this.registry = registry;
       this.redis = redis;
     }
@@ -225,6 +248,15 @@ class HostFailureReassignmentIT extends PostgresIntegrationTest {
         }
         return false;
       }
+    }
+
+    /** One action as a player sends it: a sequence of its own, dispatched once. */
+    GameInputService.Outcome action(UUID session) {
+      return inputs.process(
+          ProcessInputRequest.newBuilder()
+              .setSessionId(session.toString())
+              .setSequence(inputs.allocateSequence(session))
+              .build());
     }
 
     void kill(Host host) {
@@ -434,6 +466,65 @@ class HostFailureReassignmentIT extends PostgresIntegrationTest {
         });
   }
 
+  static {
+    SCENARIOS.put(
+        "idle kill, a player syncs before anybody moves",
+        env -> {
+          Host a = env.host("a");
+          env.host("b");
+          UUID session = env.session(a);
+          assertThat(env.dispatch(session)).isTrue();
+          env.kill(a);
+          List<String> failures = new ArrayList<>();
+          try {
+            long asOf = env.syncs.sync(session, null).asOfSequence();
+            if (asOf != 1) {
+              failures.add("synced as of " + asOf + ", expected 1");
+            }
+          } catch (GameSyncService.ResyncFailedException e) {
+            failures.add("sync failed: " + e.getMessage());
+          }
+          failures.addAll(env.check(session, 1));
+          return failures;
+        });
+    SCENARIOS.put(
+        "no host left for five actions, then one comes back",
+        env -> {
+          Host a = env.host("a");
+          UUID session = env.session(a);
+          assertThat(env.dispatch(session)).isTrue();
+          env.kill(a);
+          List<String> failures = new ArrayList<>();
+          for (int i = 0; i < 5; i++) {
+            GameInputService.Outcome outcome = env.action(session);
+            if (outcome != GameInputService.Outcome.RETRY) {
+              failures.add("action " + i + " during the outage: " + outcome);
+            }
+          }
+          env.host("a2");
+          if (!env.dispatch(session)) {
+            failures.add("next input not accepted");
+          }
+          if (ABORTED.contains(session)) {
+            failures.add("game aborted");
+          }
+          return failures;
+        });
+    SCENARIOS.put(
+        "a session whose input takes down three hosts in a row is ended",
+        env -> {
+          Host a = env.host("a");
+          for (Host host : List.of(a, env.host("b"), env.host("c"))) {
+            host.fault = Fault.DIE_BEFORE_APPLY;
+          }
+          env.host("d");
+          UUID session = env.session(a);
+          env.killedAtNanos = System.nanoTime();
+          boolean ok = env.dispatch(session);
+          return ok || !ABORTED.contains(session) ? List.of("the session went on") : List.of();
+        });
+  }
+
   private ConfigurableApplicationContext boot() {
     SpringApplication application = new SpringApplication(TurnBaseApplication.class);
     application.setAllowBeanDefinitionOverriding(true);
@@ -475,10 +566,11 @@ class HostFailureReassignmentIT extends PostgresIntegrationTest {
       ScheduledExecutorService beats = Executors.newSingleThreadScheduledExecutor();
       try {
         GameInputService inputs = context.getBean(GameInputService.class);
+        GameSyncService syncs = context.getBean(GameSyncService.class);
         HostRegistry registry = context.getBean(HostRegistry.class);
         StringRedisTemplate redis = context.getBean(StringRedisTemplate.class);
         for (Map.Entry<String, Scenario> entry : SCENARIOS.entrySet()) {
-          Env env = new Env(inputs, registry, redis);
+          Env env = new Env(inputs, syncs, registry, redis);
           beats.scheduleWithFixedDelay(
               () ->
                   env.hosts.stream()

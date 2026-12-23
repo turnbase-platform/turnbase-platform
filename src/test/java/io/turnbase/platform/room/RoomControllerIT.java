@@ -925,6 +925,39 @@ class RoomControllerIT extends PostgresIntegrationTest {
     assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isNotNull();
   }
 
+  /**
+   * {@code room-rest-api.md} §1: a read is served anywhere and names the room's owner, wherever the
+   * load balancer sent it. A client reloading a room page needs only the hint.
+   */
+  @Test
+  void aNonOwningInstanceServesTheRoomAndNamesItsOwner() throws Exception {
+    Registered host = registerUser();
+    UUID roomId = createPublicRoom(host, seedTwoPlayerGame(true, true));
+    String owner =
+        getWithCookie("/api/rooms/" + roomId, host.cookie())
+            .getHeaders()
+            .getFirst("X-TurnBase-Room-Instance");
+    ConfigurableApplicationContext bootedSecond = bootSecondInstance();
+    secondContext = bootedSecond;
+
+    HttpHeaders headers = new HttpHeaders();
+    headers.add(HttpHeaders.COOKIE, host.cookie());
+    ResponseEntity<String> response =
+        restTemplate.exchange(
+            "http://127.0.0.1:"
+                + bootedSecond.getEnvironment().getProperty("local.server.port")
+                + "/api/rooms/"
+                + roomId,
+            HttpMethod.GET,
+            new HttpEntity<>(headers),
+            String.class);
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(response.getHeaders().getFirst("X-TurnBase-Room-Instance"))
+        .isNotBlank()
+        .isEqualTo(owner);
+  }
+
   private void befriend(Registered a, Registered b) throws Exception {
     ResponseEntity<String> sendResponse =
         postWithCookie(

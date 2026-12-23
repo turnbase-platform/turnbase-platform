@@ -195,12 +195,11 @@ class WebSocketChannelInterceptor implements ChannelInterceptor {
         case SubscriptionDecision.Allow ignored -> null;
         case SubscriptionDecision.SilentlyDrop ignored -> DROPPED;
         case SubscriptionDecision.RejectWithError reject -> {
-          sendError(
-              user,
-              stompSessionId,
-              reject.code(),
-              reject.message(),
-              Map.of("retryAfterMs", reject.retryAfterMs()));
+          Map<String, Object> extra = new HashMap<>(Map.of("retryAfterMs", reject.retryAfterMs()));
+          if (reject.instance() != null) {
+            extra.put("instance", reject.instance());
+          }
+          sendError(user, stompSessionId, reject.code(), reject.message(), extra);
           yield DROPPED;
         }
       };

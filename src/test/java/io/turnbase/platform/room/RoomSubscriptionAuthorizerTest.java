@@ -128,8 +128,9 @@ class RoomSubscriptionAuthorizerTest {
         authorizer.authorize(user, "/topic/room." + roomId, "stomp-session-1");
 
     assertThat(decision).isInstanceOf(SubscriptionDecision.RejectWithError.class);
-    assertThat(((SubscriptionDecision.RejectWithError) decision).code())
-        .isEqualTo("ROOM_UNAVAILABLE_RETRY");
+    SubscriptionDecision.RejectWithError refusal = (SubscriptionDecision.RejectWithError) decision;
+    assertThat(refusal.code()).isEqualTo("ROOM_UNAVAILABLE_RETRY");
+    assertThat(refusal.instance()).isEqualTo("some-other-pod");
   }
 
   @Test

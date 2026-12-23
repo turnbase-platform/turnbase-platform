@@ -1,5 +1,7 @@
 package io.turnbase.platform.websocket;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * What a {@link SubscriptionAuthorizer} decided about one {@code SUBSCRIBE} frame. {@code
  * websocket.md} § Authorization draws the same distinction this type carries: most unauthorized
@@ -18,8 +20,14 @@ public sealed interface SubscriptionDecision {
   /**
    * The subscription is refused, and the client is told so on {@code /user/queue/errors} — {@code
    * retryAfterMs} is meaningful only for retryable codes (e.g. {@code ROOM_UNAVAILABLE_RETRY}) and
-   * is {@code 0} otherwise.
+   * is {@code 0} otherwise. {@code instance} names the instance to reconnect to, when another one
+   * is known to serve what was asked for.
    */
-  record RejectWithError(String code, String message, long retryAfterMs)
-      implements SubscriptionDecision {}
+  record RejectWithError(String code, String message, long retryAfterMs, @Nullable String instance)
+      implements SubscriptionDecision {
+
+    public RejectWithError(String code, String message, long retryAfterMs) {
+      this(code, message, retryAfterMs, null);
+    }
+  }
 }

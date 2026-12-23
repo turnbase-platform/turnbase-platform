@@ -590,7 +590,7 @@ class RoomService {
         reads
             .findVisibleRoomResource(roomId, viewerId)
             .orElseThrow(() -> new NotFoundException("No such room."));
-    String header = claimAndGetInstanceHeader(roomId);
+    String header = ownerForRead(roomId);
     return new ClaimedResult<>(toResponse(row, viewerId), header);
   }
 
@@ -605,7 +605,7 @@ class RoomService {
       return new InviteCodeResult(
           new PageResponse<>(List.of(), new PaginationMetadata(1, 1, 0, 0)), null);
     }
-    String header = claimAndGetInstanceHeader(row.get().roomId());
+    String header = ownerForRead(row.get().roomId());
     RoomResponse response = toResponse(row.get(), viewerId);
     return new InviteCodeResult(
         new PageResponse<>(List.of(response), new PaginationMetadata(1, 1, 1, 1)), header);
@@ -699,11 +699,23 @@ class RoomService {
   }
 
   /**
+   * A read needs no ownership, only the name of the instance to open the socket on ({@code
+   * room-rest-api.md} §1): the live owner if it is another one, this pod if the room was free.
+   */
+  private String ownerForRead(UUID roomId) {
+    if (ownership.claim(roomId) instanceof RoomOwnershipService.ClaimOutcome.Redirect redirect
+        && redirect.ownerPodId() != null) {
+      return redirect.ownerPodId();
+    }
+    return claimAndGetInstanceHeader(roomId);
+  }
+
+  /**
    * {@code room-lifecycle.md} §1.2/§1.7: {@link RoomOwnershipService#claimWithRetry} already
    * retries a redirect or a lost adoption race with a bounded backoff; this method only translates
    * final failure into the {@code room-unavailable-retry} {@code 503}. Success always means this
-   * pod is the owner — {@code room-rest-api.md} Done-when clause 5 — so the header is always this
-   * pod's own id.
+   * pod is the owner — {@code room-rest-api.md} Done-when clause 5 — so the header is this pod's
+   * own id.
    */
   private String claimAndGetInstanceHeader(UUID roomId) {
     RoomOwnershipService.ClaimOutcome outcome = ownership.claimWithRetry(roomId);
