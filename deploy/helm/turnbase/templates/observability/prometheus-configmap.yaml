@@ -12,6 +12,8 @@ data:
   prometheus.yml: |
     global:
       scrape_interval: 15s
+      # the default is one minute, which would delay every alert by up to that much
+      evaluation_interval: 15s
     alerting:
       alertmanagers:
         - static_configs:
@@ -33,6 +35,16 @@ data:
             type: A
             port: {{ .Values.gamehost.managementPort }}
             refresh_interval: 15s
+      {{- if .Values.observability.postgresExporter.enabled }}
+      - job_name: postgres-exporter
+        static_configs:
+          - targets: ['{{ .Release.Name }}-postgres-exporter:9187']
+      {{- end }}
+      {{- if .Values.observability.redisExporter.enabled }}
+      - job_name: redis-exporter
+        static_configs:
+          - targets: ['{{ .Release.Name }}-redis-exporter:9121']
+      {{- end }}
   alert-rules.yml: |
 {{ .Files.Get "files/alert-rules.yml" | indent 4 }}
 {{- end }}

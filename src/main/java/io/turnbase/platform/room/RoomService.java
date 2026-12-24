@@ -562,6 +562,7 @@ class RoomService {
                           "GAME_STARTED",
                           Map.of("sessionId", sessionId, "gameFrontendUrl", gameFrontendUrl)));
                 });
+            report.started();
           } catch (GameSessionService.GameSessionCreationException e) {
             report.failed(e.reason().name());
             throw new RoomCommandException(

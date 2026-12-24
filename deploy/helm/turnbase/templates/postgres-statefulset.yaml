@@ -22,10 +22,17 @@ spec:
       containers:
         - name: postgres
           image: {{ .Values.postgres.image }}
-          {{- if or .Values.postgres.settings .Values.postgres.extraArgs }}
+          {{- if or .Values.postgres.settings .Values.postgres.extraArgs .Values.observability.enabled }}
           # Arguments for the image's entrypoint: `postgres.settings` as `-c name=value` server settings
           # (sorted by name), then `postgres.extraArgs` verbatim.
           args:
+            {{- if .Values.observability.enabled }}
+            # The statistics of each query. track_utility would keep the text of statements that set a password.
+            - -c
+            - "shared_preload_libraries=pg_stat_statements"
+            - -c
+            - "pg_stat_statements.track_utility=off"
+            {{- end }}
             {{- range $name, $value := .Values.postgres.settings }}
             - -c
             - {{ printf "%s=%v" $name $value | quote }}

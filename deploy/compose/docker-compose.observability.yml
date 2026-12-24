@@ -8,6 +8,48 @@
 # the host because 9090 is the Game Host's gRPC port on the host network.
 
 services:
+  # The statistics of each query, for the PostgreSQL dashboard. `track_utility` stays off: with it on, the text
+  # of a statement that sets a password would be kept, and the exporter would publish it.
+  postgres:
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track_utility=off"]
+
+  # Creates the exporter's role, then exits. It runs on every `up`, so it also works on an existing volume.
+  postgres-monitor-init:
+    image: postgres:16-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: turnbase
+      PGUSER: turnbase_owner
+      PGPASSWORD: ${TURNBASE_DB_OWNER_PASSWORD:?TURNBASE_DB_OWNER_PASSWORD is required}
+      TURNBASE_DB_MONITOR_PASSWORD: ${TURNBASE_DB_MONITOR_PASSWORD:?TURNBASE_DB_MONITOR_PASSWORD is required}
+    volumes:
+      - ../helm/turnbase/files/monitor-role.sql:/monitor-role.sql:ro
+    entrypoint: ["psql", "-f", "/monitor-role.sql"]
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    depends_on:
+      postgres-monitor-init:
+        condition: service_completed_successfully
+    environment:
+      DATA_SOURCE_USER: turnbase_monitor
+      DATA_SOURCE_PASS: ${TURNBASE_DB_MONITOR_PASSWORD:?TURNBASE_DB_MONITOR_PASSWORD is required}
+    command:
+      - "--datasource.uri=postgres:5432/turnbase?sslmode=disable"
+      - "--collector.stat_statements"
+      - "--collector.stat_statements.include_query"
+      - "--collector.stat_statements.limit=20"
+      - "--collector.long_running_transactions"
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.100.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+      REDIS_PASSWORD: ${TURNBASE_REDIS_PASSWORD:?TURNBASE_REDIS_PASSWORD is required}
+
   # observability.md §2's scrape config and §6's alert rules (IMP-M0-10).
   prometheus:
     image: prom/prometheus:v3.14.0
@@ -32,7 +74,7 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "false"
     volumes:
       - ./grafana/datasources:/etc/grafana/provisioning/datasources:ro
-      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ../helm/turnbase/files/dashboards:/etc/grafana/provisioning/dashboards:ro
       - grafana-data:/var/lib/grafana
     ports:
       - "3000:3000"

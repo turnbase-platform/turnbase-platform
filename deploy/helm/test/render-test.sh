@@ -46,6 +46,19 @@ expect local "$out" \
 expect "alerts" "$out" 'alert: GameMadeForbiddenCall' 'alert: SandboxesNotWatched' "names: \\['tb-gamehost-pods'\\]" \
   "names: \\['tb-platform-pods'\\]" "targets: \\['tb-alertmanager:9093'\\]" '/etc/prometheus/alert-rules.yml' '!webhook_configs'
 
+# PostgreSQL and Redis are watched, by a role made for it, and Grafana has the dashboards Compose has.
+expect "alert timing" "$out" "evaluation_interval: 15s"
+expect "exporters" "$out" "targets: \\['tb-postgres-exporter:9187'\\]" "targets: \\['tb-redis-exporter:9121'\\]" \
+  'CREATE ROLE turnbase_monitor' 'value: turnbase_monitor' 'shared_preload_libraries=pg_stat_statements' \
+  'pg_stat_statements.track_utility=off'
+for dashboard in "$CHART"/files/dashboards/*.json; do
+  grep -Fq "  $(basename "$dashboard"): |" <<<"$out" || fail "dashboards: $(basename "$dashboard") is missing"
+done
+expect "dashboards" "$out" '^  dashboards.yaml: \|' '"trace_id":'
+
+out=$(render "${LOCAL[@]}" --set observability.enabled=false) || fail "no observability does not render"
+expect "no observability" "$out" '!exporter' '!pg_stat_statements' '!grafana'
+
 out=$(render "${LOCAL[@]}" --set observability.alertmanager.webhookUrl=https://hook.example/x) || fail "a webhook does not render"
 expect "alerts with a webhook" "$out" 'url: "https://hook.example/x"' 'secretName: tb-alertmanager'
 
@@ -63,7 +76,9 @@ expect hosted "$out" \
   'TURNBASE_ARTIFACT_STORE_REGION: "example-region"' \
   'name: "?turnbase-platform-secrets' 'name: "?turnbase-gamehost-secrets' 'name: "?turnbase-grafana-secrets' \
   '^  tls:' 'secretName: turnbase-games-tls' \
-  '!^kind: Secret' '!^kind: StatefulSet' '!tb-(postgres|redis|minio)' '!SPRING_PROFILES_ACTIVE: "local"'
+  '!^kind: Secret' '!^kind: StatefulSet' '!tb-(postgres|redis|minio)($|[^-]|-[^e])' \
+  'name: "?turnbase-monitoring-secrets' 'postgres.example.internal:5432/turnbase\?sslmode=require"' \
+  'rediss://redis.example.internal:6379' '!name: tb-monitor-role' '!SPRING_PROFILES_ACTIVE: "local"'
 [ "$(grep -c 'TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12"' <<<"$out")" = 2 ] ||
   fail "hosted: the frontend and the platform must trust the same proxies"
 
@@ -71,7 +86,7 @@ out=$(render "${LOCAL[@]}" --set postgres.existingSecret=my-pg --set redis.exist
   --set minio.existingSecret=my-minio --set platform.existingSecret=my-platform) ||
   fail "existing secrets for the bundled databases do not render"
 expect "existing secrets, bundled databases" "$out" 'name: "?my-pg' 'name: "?my-redis' 'name: "?my-minio' 'name: "?my-platform'
-[ "$(grep -c '^kind: Secret' <<<"$out")" = 2 ] || fail "only the gamehost and grafana Secrets should be left"
+[ "$(grep -c '^kind: Secret' <<<"$out")" = 3 ] || fail "only the gamehost, grafana and exporter Secrets should be left"
 
 out=$(render "${LOCAL[@]}" --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-read-timeout=99' \
   --set-string 'ingress.annotations.cert-manager\.io/cluster-issuer=le') || fail "ingress annotations do not render"

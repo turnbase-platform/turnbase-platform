@@ -200,5 +200,18 @@
         "overrides": []
       }
     }
+  ],
+  "refresh": "30s",
+  "links": [
+    {
+      "type": "dashboards",
+      "tags": [
+        "turnbase"
+      ],
+      "title": "TurnBase",
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true
+    }
   ]
 }

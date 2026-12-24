@@ -1,9 +1,11 @@
 # observability.md §2's scrape config, verbatim, plus the rule file and Alertmanager wiring
-# §6 needs. Both jobs scrape the management port only (rest-conventions.md: "scraped over the
+# §6 needs. Both services are scraped on the management port only (rest-conventions.md: "scraped over the
 # cluster-internal network, never through the ingress") — the same listener that carries each
 # service's admin/actuator surface.
 global:
   scrape_interval: 15s
+  # the default is one minute, which would delay every alert by up to that much
+  evaluation_interval: 15s
 
 alerting:
   alertmanagers:
@@ -20,3 +22,7 @@ scrape_configs:
   - job_name: gamehost
     metrics_path: /actuator/prometheus
     static_configs: [{ targets: ["gamehost:8081"] }]
+  - job_name: postgres-exporter
+    static_configs: [{ targets: ["postgres-exporter:9187"] }]
+  - job_name: redis-exporter
+    static_configs: [{ targets: ["redis-exporter:9121"] }]

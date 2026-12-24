@@ -31,19 +31,25 @@ class RoomStartStatusPublisher {
 
   private final SimpMessagingTemplate messagingTemplate;
   private final TaskScheduler scheduler;
+  private final GameStartMetrics metrics;
   private final Clock clock;
 
   @Autowired
   RoomStartStatusPublisher(
       SimpMessagingTemplate messagingTemplate,
-      @Qualifier("taskScheduler") TaskScheduler scheduler) {
-    this(messagingTemplate, scheduler, Clock.systemUTC());
+      @Qualifier("taskScheduler") TaskScheduler scheduler,
+      GameStartMetrics metrics) {
+    this(messagingTemplate, scheduler, metrics, Clock.systemUTC());
   }
 
   RoomStartStatusPublisher(
-      SimpMessagingTemplate messagingTemplate, TaskScheduler scheduler, Clock clock) {
+      SimpMessagingTemplate messagingTemplate,
+      TaskScheduler scheduler,
+      GameStartMetrics metrics,
+      Clock clock) {
     this.messagingTemplate = messagingTemplate;
     this.scheduler = scheduler;
+    this.metrics = metrics;
     this.clock = clock;
   }
 
@@ -75,9 +81,16 @@ class RoomStartStatusPublisher {
       publish(phase, null);
     }
 
+    /** {@code GAME_STARTED} is out: only the time it took is left to record. */
+    synchronized void started() {
+      close();
+      metrics.started(elapsed());
+    }
+
     /** The start was abandoned. Also valid after {@link #close()}. */
     synchronized void failed(String reason) {
       close();
+      metrics.startFailed(reason, elapsed());
       publish("FAILED", reason);
     }
 
@@ -96,10 +109,14 @@ class RoomStartStatusPublisher {
       }
     }
 
+    private Duration elapsed() {
+      return Duration.between(startedAt, clock.instant());
+    }
+
     private void publish(String name, @Nullable String reason) {
       Map<String, Object> payload = new HashMap<>();
       payload.put("phase", name);
-      payload.put("elapsedMs", Duration.between(startedAt, clock.instant()).toMillis());
+      payload.put("elapsedMs", elapsed().toMillis());
       if (reason != null) {
         payload.put("reason", reason);
       }

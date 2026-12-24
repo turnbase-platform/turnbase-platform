@@ -1,0 +1,9 @@
+# Tells Grafana to load every dashboard in this directory (observability.md §5). Compose mounts it, the chart
+# puts it into a ConfigMap.
+apiVersion: 1
+providers:
+  - name: TurnBase
+    type: file
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards

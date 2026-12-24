@@ -257,6 +257,8 @@ class GameHostRegistryServerIT extends PostgresIntegrationTest {
     register("dr-b", "b:1", "jvm");
     registry.heartbeat("dr-a", 30, 1, 40);
     registry.heartbeat("dr-b", 10, 1, 60);
+    var loadMetrics = context.getBean(GameHostLoadMetrics.class);
+    loadMetrics.refresh();
     var meters = context.getBean(io.micrometer.core.instrument.MeterRegistry.class);
     assertThat(meters.get("turnbase.gamehost.live").gauge().value()).isEqualTo(2);
     assertThat(meters.get("turnbase.gamehost.sessions.active").gauge().value()).isEqualTo(40);
@@ -270,6 +272,7 @@ class GameHostRegistryServerIT extends PostgresIntegrationTest {
 
     assertThat(registry.isDraining("dr-a")).isTrue();
     assertThat(registry.selectHost("game", "1.0.0")).contains("dr-b");
+    loadMetrics.refresh();
     assertThat(meters.get("turnbase.gamehost.live").gauge().value()).isEqualTo(1);
     // the draining host's sessions leave the numerator as well as the capacity
     assertThat(meters.get("turnbase.gamehost.sessions.utilization").gauge().value())

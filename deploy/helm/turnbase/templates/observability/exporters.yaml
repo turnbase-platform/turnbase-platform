@@ -1,0 +1,198 @@
+{{- if .Values.observability.enabled }}
+{{- with .Values.observability.postgresExporter }}
+{{- if .enabled }}
+{{- $secret := include "turnbase.secretName" (dict "component" "postgres-exporter" "values" . "root" $) }}
+{{- if not .existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  labels:
+    {{- include "turnbase.labels" $ | nindent 4 }}
+type: Opaque
+stringData:
+  TURNBASE_DB_MONITOR_PASSWORD: {{ required "observability.postgresExporter.password must be set — see values-local.secrets.example.yaml" .password | quote }}
+---
+{{- end }}
+{{- if $.Values.postgres.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $.Release.Name }}-monitor-role
+  labels:
+    {{- include "turnbase.labels" $ | nindent 4 }}
+data:
+  monitor-role.sql: |
+{{ $.Files.Get "files/monitor-role.sql" | indent 4 }}
+---
+# Creates the exporter's role in the bundled PostgreSQL. An external one needs it made beforehand
+# (hosted-environment.md). An ordinary Job for the reasons in minio-init-job.yaml.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $.Release.Name }}-monitor-role-{{ $.Release.Revision }}
+  labels:
+    {{- include "turnbase.labels" $ | nindent 4 }}
+spec:
+  backoffLimit: 20
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        {{- include "turnbase.selectorLabels" (dict "component" "monitor-role" "root" $) | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: psql
+          image: {{ $.Values.postgres.image }}
+          env:
+            - name: PGHOST
+              value: {{ $.Release.Name }}-postgres
+            - name: PGDATABASE
+              value: {{ $.Values.postgres.database | quote }}
+            - name: PGUSER
+              value: {{ $.Values.postgres.ownerUser | quote }}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "turnbase.secretName" (dict "component" "postgres" "values" $.Values.postgres "root" $) }}
+                  key: POSTGRES_PASSWORD
+            - name: TURNBASE_DB_MONITOR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: TURNBASE_DB_MONITOR_PASSWORD
+          command:
+            - /bin/sh
+            - -c
+            - |
+              until pg_isready -q; do echo "waiting for postgres..."; sleep 3; done
+              exec psql -f /sql/monitor-role.sql
+          volumeMounts:
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+      volumes:
+        - name: sql
+          configMap:
+            name: {{ $.Release.Name }}-monitor-role
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Release.Name }}-postgres-exporter
+  labels:
+    {{- include "turnbase.labels" $ | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "turnbase.selectorLabels" (dict "component" "postgres-exporter" "root" $) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "turnbase.selectorLabels" (dict "component" "postgres-exporter" "root" $) | nindent 8 }}
+    spec:
+      containers:
+        - name: postgres-exporter
+          image: {{ .image }}
+          args:
+            {{- if $.Values.postgres.enabled }}
+            - {{ printf "--datasource.uri=%s-postgres:5432/%s?sslmode=disable" $.Release.Name $.Values.postgres.database | quote }}
+            {{- else }}
+            - {{ printf "--datasource.uri=%s:%v/%s?%s" $.Values.postgres.external.host $.Values.postgres.external.port $.Values.postgres.database .parameters | quote }}
+            {{- end }}
+            - --collector.stat_statements
+            - --collector.stat_statements.include_query
+            - --collector.stat_statements.limit=20
+            - --collector.long_running_transactions
+          env:
+            - name: DATA_SOURCE_USER
+              value: turnbase_monitor
+            - name: DATA_SOURCE_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: TURNBASE_DB_MONITOR_PASSWORD
+          ports:
+            - name: metrics
+              containerPort: 9187
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $.Release.Name }}-postgres-exporter
+  labels:
+    {{- include "turnbase.labels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "turnbase.selectorLabels" (dict "component" "postgres-exporter" "root" $) | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9187
+---
+{{- end }}
+{{- end }}
+{{- with .Values.observability.redisExporter }}
+{{- if .enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $.Release.Name }}-redis-exporter
+  labels:
+    {{- include "turnbase.labels" $ | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "turnbase.selectorLabels" (dict "component" "redis-exporter" "root" $) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "turnbase.selectorLabels" (dict "component" "redis-exporter" "root" $) | nindent 8 }}
+    spec:
+      containers:
+        - name: redis-exporter
+          image: {{ .image }}
+          env:
+            {{- if $.Values.redis.enabled }}
+            - name: REDIS_ADDR
+              value: redis://{{ $.Release.Name }}-redis:6379
+            {{- else }}
+            {{- with $.Values.redis.external }}
+            - name: REDIS_ADDR
+              value: {{ printf "%s://%s:%v" (ternary "rediss" "redis" .tls) .host .port | quote }}
+            {{- if .username }}
+            - name: REDIS_USER
+              value: {{ .username | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            # The Game Host's Secret, because it holds the password in both forms of Redis.
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "turnbase.secretName" (dict "component" "gamehost" "values" $.Values.gamehost "root" $) }}
+                  key: SPRING_DATA_REDIS_PASSWORD
+          ports:
+            - name: metrics
+              containerPort: 9121
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $.Release.Name }}-redis-exporter
+  labels:
+    {{- include "turnbase.labels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "turnbase.selectorLabels" (dict "component" "redis-exporter" "root" $) | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9121
+{{- end }}
+{{- end }}
+{{- end }}

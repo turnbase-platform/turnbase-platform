@@ -272,6 +272,18 @@ observability:
       storageClassName: ""
   promtail:
     image: grafana/promtail:3.6.11
+  # Statistics of PostgreSQL, read as the role turnbase_monitor, which sees no table.
+  postgresExporter:
+    enabled: true
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    password: ""
+    # Name of a Secret made beforehand, used instead of the one this chart creates. Keys: TURNBASE_DB_MONITOR_PASSWORD.
+    existingSecret: ""
+    # Connection parameters for an external PostgreSQL. As for postgres.external.parameters.
+    parameters: sslmode=require
+  redisExporter:
+    enabled: true
+    image: oliver006/redis_exporter:v1.100.0
   alertmanager:
     image: prom/alertmanager:v0.34.0
     # Absent by default (observability.md §6): rules still evaluate with no receiver

@@ -51,6 +51,11 @@ class ReconciliationMetrics {
         Counter.builder("turnbase_redis_errors_total")
             .tag("concern", "game_state")
             .register(registry);
+    // At zero from startup: Prometheus sees no increase in a series that begins at one, and these
+    // are the repairs ReconciliationRepairsPersist counts.
+    recordRepair("b", "repaired", 0);
+    recordRepair("c", "repaired", 0);
+    recordRepair("f", "repaired", 0);
   }
 
   /** {@code turnbase.reconcile.candidates{duty}} — one gauge per duty, registered on first use. */

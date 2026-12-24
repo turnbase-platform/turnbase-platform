@@ -2,6 +2,8 @@ package io.turnbase.platform.room;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.turnbase.platform.PostgresIntegrationTest;
 import io.turnbase.platform.SharedApplication;
 import io.turnbase.platform.UsesSharedApplication;
@@ -79,7 +81,15 @@ class RoomSessionDetacherImplIT extends PostgresIntegrationTest {
     setActiveSession(context, roomId, sessionId);
     context.getBean(RoomOwnershipService.class).claim(roomId);
 
+    Counter failed =
+        context.getBean(MeterRegistry.class).get("turnbase.game.sessions.failed").counter();
+    double failedBefore = failed.count();
+
     context.getBean(RoomSessionFailureListener.class).onRetryLimitReached(sessionId);
+    // The room has let go of the session: a second report is the same failure, not another one.
+    context.getBean(RoomSessionFailureListener.class).onRetryLimitReached(sessionId);
+
+    assertThat(failed.count() - failedBefore).isEqualTo(1);
 
     Map<String, Object> room = roomRow(context, roomId);
     assertThat(room.get("state")).isEqualTo("LOBBY");

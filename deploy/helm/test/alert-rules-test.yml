@@ -1,8 +1,8 @@
-# promtool test of the sandbox alerts: a game's first death raises one, so does a later one, and an
-# alert ends five minutes after the death. build.yml runs it.
+# promtool tests of when the alerts fire, stay quiet and clear. build.yml runs them.
 rule_files: [../turnbase/files/alert-rules.yml]
 evaluation_interval: 15s
 tests:
+  # A game's first death raises an alert, so does a later one, and an alert ends five minutes after the death.
   - interval: 15s
     input_series:
       - series: 'turnbase_sandbox_died_total{reason="forbidden-syscall",call="execve",gameId="g1",gameVersion="1.0.0",instance="a"}'
@@ -17,7 +17,7 @@ tests:
         alertname: GameMadeForbiddenCall
         exp_alerts: &alert
           - exp_labels: {severity: critical, gameId: g1, gameVersion: 1.0.0, call: execve}
-            exp_annotations: {summary: "Game g1 version 1.0.0 was killed for the system call execve, which only an attack needs"}
+            exp_annotations: {summary: "Game g1 version 1.0.0 was killed for the system call execve, which only an attack needs", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/GameMadeForbiddenCall.md"}
       - {eval_time: 19m, alertname: GameMadeForbiddenCall, exp_alerts: []}
       - {eval_time: 32m, alertname: GameMadeForbiddenCall, exp_alerts: *alert}
       - {eval_time: 11m, alertname: GameHitItsLimits, exp_alerts: []}
@@ -26,4 +26,159 @@ tests:
         alertname: SandboxesNotWatched
         exp_alerts:
           - exp_labels: {severity: critical, instance: a}
-            exp_annotations: {summary: "The Game Host a cannot ask its sandbox launcher how the games are doing, so a forbidden call would raise no alert"}
+            exp_annotations: {summary: "The Game Host a cannot ask its sandbox launcher how the games are doing, so a forbidden call would raise no alert", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/SandboxesNotWatched.md"}
+
+  # A stopped service raises its alert after a minute and clears it when it is back; one database down is not the other.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="platform",instance="p"}'
+        values: '1x200'
+      - series: 'up{job="gamehost",instance="g"}'
+        values: '1x40 0x39 1x120'
+      - series: 'pg_up{instance="pg"}'
+        values: '1x40 0x39 1x120'
+      - series: 'redis_up{instance="r"}'
+        values: '1x120 0x39 1x40'
+    alert_rule_test:
+      - {eval_time: 9m, alertname: ServiceDown, exp_alerts: []}
+      - {eval_time: 10m30s, alertname: ServiceDown, exp_alerts: []}
+      - {eval_time: 21m, alertname: ServiceDown, exp_alerts: []}
+      - eval_time: 12m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: gamehost, instance: g}
+            exp_annotations: {summary: "gamehost at g does not answer Prometheus", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/ServiceDown.md"}
+      - {eval_time: 9m, alertname: PostgresDown, exp_alerts: []}
+      - {eval_time: 21m, alertname: PostgresDown, exp_alerts: []}
+      - {eval_time: 32m, alertname: PostgresDown, exp_alerts: []}
+      - eval_time: 11m
+        alertname: PostgresDown
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: pg}
+            exp_annotations: {summary: "PostgreSQL does not accept connections", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/PostgresDown.md"}
+      - {eval_time: 12m, alertname: RedisDown, exp_alerts: []}
+      - {eval_time: 41m, alertname: RedisDown, exp_alerts: []}
+      - eval_time: 31m
+        alertname: RedisDown
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: r}
+            exp_annotations: {summary: "Redis does not accept connections", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/RedisDown.md"}
+
+  # In Kubernetes the pods of a service that is gone are no targets any more.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="platform",instance="p"}'
+        values: '1x40'
+      - series: 'up{job="gamehost",instance="g"}'
+        values: '1x200'
+    alert_rule_test:
+      - {eval_time: 9m, alertname: ServiceDown, exp_alerts: []}
+      - eval_time: 20m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: platform}
+            exp_annotations: {summary: "platform does not answer Prometheus", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/ServiceDown.md"}
+
+  # Two failures among few starts raise the alert, the first one alone does not, and it clears by itself.
+  - interval: 15s
+    input_series:
+      - series: 'turnbase_game_start_seconds_count{outcome="started",reason="-"}'
+        values: '0x20 2x200'
+      - series: 'turnbase_game_start_seconds_count{outcome="failed",reason="NO_HOST_AVAILABLE"}'
+        values: '0x39 1x19 2x160'
+    alert_rule_test:
+      - {eval_time: 9m, alertname: GameStartsFailing, exp_alerts: []}
+      - {eval_time: 12m, alertname: GameStartsFailing, exp_alerts: []}
+      - {eval_time: 30m, alertname: GameStartsFailing, exp_alerts: []}
+      - eval_time: 16m
+        alertname: GameStartsFailing
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "100% of the game starts of the last 10 minutes failed", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/GameStartsFailing.md"}
+
+  # Two failures among very many starts are not a trend.
+  - interval: 15s
+    input_series:
+      - series: 'turnbase_game_start_seconds_count{outcome="started",reason="-"}'
+        values: '0+1x200'
+      - series: 'turnbase_game_start_seconds_count{outcome="failed",reason="HOST_UNRESPONSIVE"}'
+        values: '0x40 2x160'
+    alert_rule_test:
+      - {eval_time: 12m, alertname: GameStartsFailing, exp_alerts: []}
+      - {eval_time: 18m, alertname: GameStartsFailing, exp_alerts: []}
+
+  # One game given up among few raises the alert for ten minutes; the count of active games is not summed over instances.
+  - interval: 15s
+    input_series:
+      - series: 'turnbase_game_sessions_failed_total{instance="a"}'
+        values: '0x40 1x160'
+      - series: 'turnbase_game_sessions_failed_total{instance="b"}'
+        values: '0x200'
+      - series: 'turnbase_game_sessions_active{instance="a"}'
+        values: '4x200'
+      - series: 'turnbase_game_sessions_active{instance="b"}'
+        values: '4x200'
+    alert_rule_test:
+      - {eval_time: 9m, alertname: GameSessionFailureRate, exp_alerts: []}
+      - {eval_time: 25m, alertname: GameSessionFailureRate, exp_alerts: []}
+      - eval_time: 15m
+        alertname: GameSessionFailureRate
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "Running games were given up after repeated failures: 25% of the active ones in 10 minutes", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/GameSessionFailureRate.md"}
+
+  # One game given up among three hundred does not.
+  - interval: 15s
+    input_series:
+      - series: 'turnbase_game_sessions_failed_total'
+        values: '0x40 1x160'
+      - series: 'turnbase_game_sessions_active'
+        values: '300x200'
+    alert_rule_test:
+      - {eval_time: 15m, alertname: GameSessionFailureRate, exp_alerts: []}
+
+  # Three runs in a row that repair something are allowed, the fourth is not. Closing idle lobbies (d) never counts.
+  - interval: 15s
+    input_series:
+      - series: 'turnbase_reconcile_repairs_total{duty="b",result="repaired"}'
+        values: '0x7 1x3 2x3 3x160'
+      - series: 'turnbase_reconcile_repairs_total{duty="c",result="repaired"}'
+        values: '0x7 1x3 2x3 3x3 4x3 5x160'
+      - series: 'turnbase_reconcile_repairs_total{duty="d",result="repaired"}'
+        values: '0+1x160'
+    alert_rule_test:
+      - {eval_time: 4m45s, alertname: ReconciliationRepairsPersist, exp_alerts: []}
+      - {eval_time: 15m, alertname: ReconciliationRepairsPersist, exp_alerts: []}
+      - eval_time: 6m
+        alertname: ReconciliationRepairsPersist
+        exp_alerts:
+          - exp_labels: {severity: warning, duty: c}
+            exp_annotations: {summary: "The reconciliation job repairs something on every run (duty c)", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/ReconciliationRepairsPersist.md"}
+
+  # A room the job sees and cannot repair.
+  - interval: 15s
+    input_series:
+      - series: 'turnbase_rooms_in_progress_without_session'
+        values: '0x20 2x80 0x40'
+    alert_rule_test:
+      - {eval_time: 14m, alertname: ReconciliationRepairsPersist, exp_alerts: []}
+      - {eval_time: 27m, alertname: ReconciliationRepairsPersist, exp_alerts: []}
+      - eval_time: 16m
+        alertname: ReconciliationRepairsPersist
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "2 room(s) are In Progress without a game, and the reconciliation job does not get them out", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/ReconciliationRepairsPersist.md"}
+
+  # A game nobody could end for more than a quarter of an hour.
+  - interval: 15s
+    input_series:
+      - series: 'turnbase_teardown_owed_age_seconds{instance="a"}'
+        values: '0+15x80 0x40'
+    alert_rule_test:
+      - {eval_time: 14m, alertname: TeardownOwed, exp_alerts: []}
+      - {eval_time: 22m, alertname: TeardownOwed, exp_alerts: []}
+      - eval_time: 16m
+        alertname: TeardownOwed
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "A finished game has waited 16m 0s for its Game Host to end it", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/TeardownOwed.md"}

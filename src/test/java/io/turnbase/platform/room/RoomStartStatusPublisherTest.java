@@ -8,6 +8,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.turnbase.platform.game.StartPhase;
 import java.time.Clock;
 import java.time.Duration;
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -35,6 +38,7 @@ class RoomStartStatusPublisherTest {
   private final TaskScheduler scheduler = mock(TaskScheduler.class);
   private final ScheduledFuture<?> repeats = mock(ScheduledFuture.class);
   private final List<Map<?, ?>> sent = new ArrayList<>();
+  private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
   private final MovableClock clock = new MovableClock();
   private RoomStartStatusPublisher publisher;
 
@@ -51,7 +55,8 @@ class RoomStartStatusPublisherTest {
         .convertAndSend(eq("/topic/room." + ROOM + ".start"), any(Object.class));
     when(scheduler.scheduleAtFixedRate(any(), any(Instant.class), any(Duration.class)))
         .thenAnswer(call -> repeats);
-    publisher = new RoomStartStatusPublisher(messaging, scheduler, clock);
+    publisher =
+        new RoomStartStatusPublisher(messaging, scheduler, new GameStartMetrics(registry), clock);
   }
 
   @Test
@@ -66,6 +71,39 @@ class RoomStartStatusPublisherTest {
             Map.of("phase", "STARTING", "elapsedMs", 0L),
             Map.of("phase", "LOADING_GAME", "elapsedMs", 0L),
             Map.of("phase", "LOADING_GAME", "elapsedMs", 3000L));
+  }
+
+  @Test
+  void eachStartIsCountedOnceWithHowItEndedAndTheTimeItTook() {
+    RoomStartStatusPublisher.Report good = publisher.starting(ROOM);
+    clock.now = START.plusSeconds(2);
+    good.close();
+    good.started();
+    RoomStartStatusPublisher.Report bad = publisher.starting(ROOM);
+    clock.now = START.plusSeconds(7);
+    bad.failed("NO_HOST_AVAILABLE");
+
+    assertThat(start("started", "-").count()).isEqualTo(1);
+    assertThat(start("started", "-").totalTime(TimeUnit.SECONDS)).isEqualTo(2);
+    assertThat(start("failed", "NO_HOST_AVAILABLE").count()).isEqualTo(1);
+    assertThat(start("failed", "NO_HOST_AVAILABLE").totalTime(TimeUnit.SECONDS)).isEqualTo(5);
+  }
+
+  @Test
+  void everyWayAStartCanEndIsReportedAtZeroBeforeTheFirstStart() {
+    assertThat(start("started", "-").count()).isZero();
+    assertThat(start("failed", "NO_HOST_AVAILABLE").count()).isZero();
+    assertThat(start("failed", "HOST_UNRESPONSIVE").count()).isZero();
+    assertThat(start("failed", "SESSION_CREATION_FAILED").count()).isZero();
+    assertThat(registry.get("turnbase.game.sessions.failed").counter().count()).isZero();
+  }
+
+  private Timer start(String outcome, String reason) {
+    return registry
+        .get("turnbase.game.start")
+        .tag("outcome", outcome)
+        .tag("reason", reason)
+        .timer();
   }
 
   @Test

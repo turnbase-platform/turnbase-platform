@@ -20,14 +20,17 @@ class RoomSessionFailureListener implements SessionFailureListener {
   private final RoomOutboxRepository repository;
   private final RoomSessionDetacher detacher;
   private final SimpMessagingTemplate messagingTemplate;
+  private final GameStartMetrics metrics;
 
   RoomSessionFailureListener(
       RoomOutboxRepository repository,
       RoomSessionDetacher detacher,
-      SimpMessagingTemplate messagingTemplate) {
+      SimpMessagingTemplate messagingTemplate,
+      GameStartMetrics metrics) {
     this.repository = repository;
     this.detacher = detacher;
     this.messagingTemplate = messagingTemplate;
+    this.metrics = metrics;
   }
 
   @Override
@@ -36,6 +39,7 @@ class RoomSessionFailureListener implements SessionFailureListener {
         .roomOfActiveSession(sessionId)
         .ifPresent(
             roomId -> {
+              metrics.sessionFailed();
               Map<String, Object> payload = new LinkedHashMap<>();
               payload.put("reason", "RETRY_LIMIT");
               payload.put("message", "The game encountered an error and could not continue.");

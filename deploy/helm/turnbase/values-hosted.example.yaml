@@ -50,3 +50,5 @@ minio:
 observability:
   grafana:
     existingSecret: turnbase-grafana-secrets
+  postgresExporter:
+    existingSecret: turnbase-monitoring-secrets

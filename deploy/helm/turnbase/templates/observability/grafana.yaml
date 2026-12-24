@@ -19,7 +19,7 @@ metadata:
     {{- include "turnbase.labels" . | nindent 4 }}
 data:
   # Identical to deploy/compose/grafana/datasources/datasources.yaml, verbatim (observability.md
-  # §5) — the derived field is what turns a log line's traceId into a link to the Tempo trace.
+  # §5) — the derived field is what turns a log line's trace_id into a link to the Tempo trace.
   datasources.yaml: |
     apiVersion: 1
     datasources:
@@ -35,7 +35,7 @@ data:
         jsonData:
           derivedFields:
             - name: TraceID
-              matcherRegex: '"traceId":"(\w+)"'
+              matcherRegex: '"trace_id":"(\w+)"'
               url: "$${__value.raw}"
               datasourceUid: tempo
       - name: Tempo
@@ -50,16 +50,11 @@ metadata:
   labels:
     {{- include "turnbase.labels" . | nindent 4 }}
 data:
-  # Provider config only, identical to deploy/compose/grafana/dashboards/dashboards.yaml — the
-  # dashboard JSON itself is IMP-M0-10's content.
-  dashboards.yaml: |
-    apiVersion: 1
-    providers:
-      - name: TurnBase
-        type: file
-        updateIntervalSeconds: 30
-        options:
-          path: /etc/grafana/provisioning/dashboards
+  # The same files Compose mounts: the provider and every dashboard.
+  {{- range $path, $_ := .Files.Glob "files/dashboards/*" }}
+  {{ base $path }}: |
+{{ $.Files.Get $path | indent 4 }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

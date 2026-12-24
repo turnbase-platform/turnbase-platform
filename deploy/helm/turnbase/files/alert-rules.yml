@@ -1,9 +1,102 @@
 # Used by both profiles: Prometheus of the chart gets it from here, the one of deploy/compose mounts it.
 #
-# observability.md §6's rule table — the three rules IMP-M0-10 builds (FR-ALERT-001, 002, 004).
-# FR-ALERT-003/006/007 need signals from features not built yet (IMP-M3-09, IMP-M2-10,
-# IMP-M3-08 respectively — see registry.md IMP-M0-10's "Deferred to later items").
+# The table in observability.md §6 says which requirement each rule meets. Every rule has a page in
+# deploy/runbooks named after it, and `runbook_url` leads there; deploy/runbooks/check.sh keeps the two
+# in step, and deploy/helm/test/alert-rules-test.yml tests when the rules fire. build.yml runs both.
 groups:
+  - name: turnbase-availability
+    rules:
+      # Any target that does not answer, the exporters included: a monitor that is down sees nothing.
+      # In Kubernetes a pod that is gone is no longer a target, hence `absent`.
+      - alert: ServiceDown
+        expr: up == 0 or absent(up{job="platform"}) or absent(up{job="gamehost"})
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }}{{ with $labels.instance }} at {{ . }}{{ end }} does not answer Prometheus"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/ServiceDown.md
+
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL does not accept connections"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/PostgresDown.md
+
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis does not accept connections"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/RedisDown.md
+
+  - name: turnbase-games
+    rules:
+      # increase() stretches what it sees to the whole window, so one failure reads as slightly more
+      # than one: "at least two" is > 1.5.
+      - alert: GameStartsFailing
+        expr: |
+          sum(increase(turnbase_game_start_seconds_count{outcome="failed"}[10m]))
+            / sum(increase(turnbase_game_start_seconds_count[10m]))
+            > 0.2
+          and
+          sum(increase(turnbase_game_start_seconds_count{outcome="failed"}[10m])) > 1.5
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the game starts of the last 10 minutes failed"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/GameStartsFailing.md
+
+      # The active-session gauge is the same count from every platform instance, so max(), not sum().
+      - alert: GameSessionFailureRate
+        expr: |
+          sum(increase(turnbase_game_sessions_failed_total[10m]))
+            / clamp_min(max(max_over_time(turnbase_game_sessions_active[10m])), 1)
+            > 0.01
+        labels:
+          severity: warning
+        annotations:
+          summary: "Running games were given up after repeated failures: {{ $value | humanizePercentage }} of the active ones in 10 minutes"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/GameSessionFailureRate.md
+
+  - name: turnbase-reconciliation
+    rules:
+      # More than three runs in a row, a run being a minute apart. 75s of samples 15s apart span exactly
+      # a minute, so each repair falls into one step. Duties a (TeardownOwed), d (idle lobbies) and e
+      # (rooms taken over after a failover) are left out: their repairs are ordinary work.
+      - alert: ReconciliationRepairsPersist
+        expr: |
+          sum_over_time(
+            (sum by (duty) (increase(turnbase_reconcile_repairs_total{result="repaired",duty=~"b|c|f"}[75s])) > bool 0)[4m:1m]
+          ) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "The reconciliation job repairs something on every run (duty {{ $labels.duty }})"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/ReconciliationRepairsPersist.md
+
+      - alert: ReconciliationRepairsPersist
+        expr: max(turnbase_rooms_in_progress_without_session) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} room(s) are In Progress without a game, and the reconciliation job does not get them out"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/ReconciliationRepairsPersist.md
+
+      - alert: TeardownOwed
+        expr: max(turnbase_teardown_owed_age_seconds) > 900
+        labels:
+          severity: warning
+        annotations:
+          summary: "A finished game has waited {{ $value | humanizeDuration }} for its Game Host to end it"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/TeardownOwed.md
+
   - name: turnbase-http
     rules:
       - alert: HighErrorRate
@@ -17,6 +110,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.application }} 5xx rate above 1% over 5m"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/HighErrorRate.md
 
       - alert: HighLatencyP95
         expr: |
@@ -29,6 +123,7 @@ groups:
           severity: warning
         annotations:
           summary: "{{ $labels.application }} p95 HTTP latency above 1s over 5m"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/HighLatencyP95.md
 
   - name: turnbase-database
     rules:
@@ -39,6 +134,7 @@ groups:
           severity: warning
         annotations:
           summary: "PostgreSQL connection pool above 80% utilization"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/DbPoolSaturated.md
 
   # Every game is untrusted. The launcher, outside the sandbox, says how a game's process ended and what
   # it uses; the Game Host adds which game it was, and says what was wrong with what the game sent.
@@ -58,6 +154,7 @@ groups:
           severity: critical
         annotations:
           summary: "Game {{ $labels.gameId }} version {{ $labels.gameVersion }} was killed for the system call {{ $labels.call }}, which only an attack needs"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/GameMadeForbiddenCall.md
 
       - alert: GameSentMalformedReply
         expr: increase(turnbase_sandbox_closed_total{reason="MALFORMED_REPLY"}[5m]) > 0
@@ -65,6 +162,7 @@ groups:
           severity: critical
         annotations:
           summary: "A game broke the reply protocol and its sandbox was destroyed"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/GameSentMalformedReply.md
 
       - alert: GameHitItsLimits
         expr: |
@@ -78,6 +176,7 @@ groups:
           severity: warning
         annotations:
           summary: "Game {{ $labels.gameId }} version {{ $labels.gameVersion }} used up its memory allowance and was killed ({{ $labels.reason }})"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/GameHitItsLimits.md
 
       - alert: GamesHanging
         expr: increase(turnbase_sandbox_closed_total{reason="TIMEOUT"}[5m]) > 0
@@ -85,6 +184,7 @@ groups:
           severity: warning
         annotations:
           summary: "A game did not answer within the handler timeout and its sandbox was destroyed"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/GamesHanging.md
 
       # Without this, a launcher that tells nothing looks like games that do nothing wrong.
       - alert: SandboxesNotWatched
@@ -94,3 +194,4 @@ groups:
           severity: critical
         annotations:
           summary: "The Game Host {{ $labels.instance }} cannot ask its sandbox launcher how the games are doing, so a forbidden call would raise no alert"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/SandboxesNotWatched.md
