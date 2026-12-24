@@ -546,29 +546,35 @@ class RoomService {
         roomId,
         () -> {
           hostCommands.checkStartConditions(roomId, hostUserId);
-          startStatus.starting(roomId);
+          RoomStartStatusPublisher.Report report = startStatus.starting(roomId);
           try {
-            gameSessions.create(
-                gameStart.sessionCommand(roomId, sessionId),
-                phase -> startStatus.phase(roomId, phase));
+            gameSessions.create(gameStart.sessionCommand(roomId, sessionId), report::phase);
+            // Before GAME_STARTED: a repeat after it would tell the lobby of a start that is over.
+            report.close();
+            String gameFrontendUrl = gameFrontendUrl(roomId, sessionId);
+            events.execute(
+                roomId,
+                () -> {
+                  gameStart.markGameStarted(roomId, sessionId);
+                  return new RoomEventExecutor.MutationOutcome<>(
+                      Boolean.TRUE,
+                      new RoomEventExecutor.RoomEvent(
+                          "GAME_STARTED",
+                          Map.of("sessionId", sessionId, "gameFrontendUrl", gameFrontendUrl)));
+                });
           } catch (GameSessionService.GameSessionCreationException e) {
-            startStatus.failed(roomId, e.reason().name());
+            report.failed(e.reason().name());
             throw new RoomCommandException(
                 "GAME_START_FAILED",
                 startFailureMessage(e.reason()),
                 Map.of("reason", e.reason().name()));
+          } catch (RuntimeException e) {
+            // Any other fault also ends the start; without this the lobby would wait for ever.
+            report.failed(
+                GameSessionService.GameSessionCreationException.Reason.SESSION_CREATION_FAILED
+                    .name());
+            throw e;
           }
-          String gameFrontendUrl = gameFrontendUrl(roomId, sessionId);
-          events.execute(
-              roomId,
-              () -> {
-                gameStart.markGameStarted(roomId, sessionId);
-                return new RoomEventExecutor.MutationOutcome<>(
-                    Boolean.TRUE,
-                    new RoomEventExecutor.RoomEvent(
-                        "GAME_STARTED",
-                        Map.of("sessionId", sessionId, "gameFrontendUrl", gameFrontendUrl)));
-              });
           return Boolean.TRUE;
         });
   }
