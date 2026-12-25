@@ -1,0 +1,6 @@
+#!/bin/bash
+# archive_command: hands one finished WAL file over. PostgreSQL keeps the file and tries again until this succeeds.
+set -euo pipefail
+. backup-env
+use_database "$(database_id)"
+exec timeout 120 wal-g wal-push "$1"

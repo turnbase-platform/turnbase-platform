@@ -1,0 +1,95 @@
+# Continuous backup add-on (ADR-0025). Not standalone — always combined with docker-compose.yml:
+#   make backup-key      once: the key pair; the private half goes to a password manager
+#   make up-backup       the core profile, this file, and a stand-in for the remote store
+#
+# The store is anything that speaks S3, somewhere else than this machine. The credential here can add and read but
+# not delete, and the key can only encrypt: whoever takes over this server can neither destroy nor read a backup.
+# docker-compose.backup-store.yml is the stand-in for one machine.
+
+x-backup-store: &backup-store
+  BACKUP_S3_ENDPOINT: ${TURNBASE_BACKUP_S3_ENDPOINT:?TURNBASE_BACKUP_S3_ENDPOINT is required}
+  BACKUP_S3_REGION: ${TURNBASE_BACKUP_S3_REGION:?TURNBASE_BACKUP_S3_REGION is required}
+  BACKUP_S3_ACCESS_KEY: ${TURNBASE_BACKUP_S3_ACCESS_KEY:?TURNBASE_BACKUP_S3_ACCESS_KEY is required}
+  BACKUP_S3_SECRET_KEY: ${TURNBASE_BACKUP_S3_SECRET_KEY:?TURNBASE_BACKUP_S3_SECRET_KEY is required}
+  BACKUP_BUCKET: ${TURNBASE_BACKUP_BUCKET:?TURNBASE_BACKUP_BUCKET is required}
+
+x-game-files: &game-files
+  GAMES_S3_ENDPOINT: http://minio:9000
+  GAMES_S3_ACCESS_KEY: ${TURNBASE_ARTIFACT_STORE_ACCESS_KEY:?TURNBASE_ARTIFACT_STORE_ACCESS_KEY is required}
+  GAMES_S3_SECRET_KEY: ${TURNBASE_ARTIFACT_STORE_SECRET_KEY:?TURNBASE_ARTIFACT_STORE_SECRET_KEY is required}
+  GAMES_BUCKET: turnbase-bundles
+
+x-public-key: &public-key
+  type: bind
+  source: ${TURNBASE_BACKUP_PUBLIC_KEY_FILE:-../../.secrets/backup/public.asc}
+  target: /run/backup/public.asc
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  postgres:
+    build:
+      context: ../backup
+    image: turnbase/backup:dev
+    environment:
+      <<: *backup-store
+      WALG_PGP_KEY_PATH: /run/backup/public.asc
+    volumes:
+      - postgres-socket:/var/run/postgresql
+      - *public-key
+
+  # Reads the database's files and asks it questions through its socket; it has no way to change either's files.
+  backup:
+    image: turnbase/backup:dev
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      <<: [*backup-store, *game-files]
+      WALG_PGP_KEY_PATH: /run/backup/public.asc
+      PGUSER: turnbase_owner
+      PGDATABASE: turnbase
+      PGHOST: /var/run/postgresql
+    entrypoint: ["backup-loop"]
+    user: postgres
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:mode=1777
+      - /run/metrics:mode=1777
+    volumes:
+      - postgres-data:/var/lib/postgresql/data:ro
+      - postgres-socket:/var/run/postgresql
+      - *public-key
+
+  # Never started by `up`: deploy/backup/restore.sh runs it.
+  restore:
+    image: turnbase/backup:dev
+    profiles: [restore]
+    init: true
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      <<: [*backup-store, *game-files]
+      TURNBASE_DB_OWNER_PASSWORD: ${TURNBASE_DB_OWNER_PASSWORD:?TURNBASE_DB_OWNER_PASSWORD is required}
+      TURNBASE_DB_APP_PASSWORD: ${TURNBASE_DB_APP_PASSWORD:?TURNBASE_DB_APP_PASSWORD is required}
+    entrypoint: ["restore-data"]
+    user: postgres
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:mode=1777
+      - /var/run/postgresql:mode=1777
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+volumes:
+  postgres-socket:

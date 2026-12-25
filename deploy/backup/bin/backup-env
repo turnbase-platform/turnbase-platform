@@ -1,0 +1,19 @@
+# Sourced by the other scripts. Where the backups are, in WAL-G's words and in mc's.
+#
+# Each database has a place of its own, named after its system identifier. A new, empty database therefore never
+# writes among the backups of the one it replaces.
+export AWS_ENDPOINT=$BACKUP_S3_ENDPOINT AWS_REGION=$BACKUP_S3_REGION AWS_S3_FORCE_PATH_STYLE=true
+export AWS_ACCESS_KEY_ID=$BACKUP_S3_ACCESS_KEY AWS_SECRET_ACCESS_KEY=$BACKUP_S3_SECRET_KEY
+export WALG_PREVENT_WAL_OVERWRITE=true
+export MC_CONFIG_DIR=/tmp/mc
+
+database_id() { pg_controldata "$PGDATA" | sed -n 's/^Database system identifier: *//p'; }
+
+use_database() { export WALG_S3_PREFIX="s3://$BACKUP_BUCKET/postgres/${1:?no database identifier}"; }
+
+# Names for mc: `backup/<bucket>` is where the copies go, `games/<bucket>` is the platform's own store.
+connect_mc() {
+  mkdir -p "$MC_CONFIG_DIR"
+  printf '%s\n%s\n' "$BACKUP_S3_ACCESS_KEY" "$BACKUP_S3_SECRET_KEY" | timeout 30 mc alias set backup "$BACKUP_S3_ENDPOINT" > /dev/null &&
+    printf '%s\n%s\n' "$GAMES_S3_ACCESS_KEY" "$GAMES_S3_SECRET_KEY" | timeout 30 mc alias set games "$GAMES_S3_ENDPOINT" > /dev/null
+}

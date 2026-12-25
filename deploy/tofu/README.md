@@ -7,8 +7,8 @@ a small group of invited people. The production-oriented profile is the Helm cha
 > **Checked, never applied.** `tofu apply` places a paid order. The templates pass the provider's own schema and tests
 > against a mock. That does not show that OVHcloud accepts the order.
 >
-> **Not a deployment yet.** The result is an empty machine. Setting it up, the Compose file for the internet, the deployment
-> command, the backup job and the restore are not built.
+> **Not a deployment yet.** The result is an empty machine. Setting it up, the Compose file for the internet and the deployment
+> command are not built. The backup job and the restore are, in `../backup/`, and have never run against this bucket.
 
 ## Check
 
@@ -24,7 +24,7 @@ It needs [OpenTofu](https://opentofu.org/docs/intro/install/) 1.9 or later, and 
 |---|---|
 | `server.tf` | One VPS-2 (4 vCores, 8 GB) with OVHcloud's weekly backup, paid monthly |
 | `dns.tf` | `A` records: the platform's name, and a wildcard for the games on a second domain |
-| `backup.tf` | A private, versioned bucket in another region. Backups expire after 30 days. The server's credential can add and read them but not delete them |
+| `backup.tf` | A private, versioned bucket in another region. The copies of the database expire after 30 days. The server's credential can add and read them but not delete them |
 
 On 2026-12-23 OVHcloud's catalogue for Ireland listed the server at €8.49 and the weekly backup at €0.50 a month, plus €0.007 per GB
 of backups, all before VAT. The two domains are extra.

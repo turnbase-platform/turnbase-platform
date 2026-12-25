@@ -67,7 +67,7 @@ variable "games" {
 }
 
 variable "backup" {
-  description = "The bucket for database backups. Its name is unique across all of OVHcloud."
+  description = "The bucket for the backups. Its name is unique across all of OVHcloud."
   type = object({
     bucket         = string
     region         = optional(string, "DE")
@@ -85,7 +85,7 @@ variable "backup" {
   }
 
   validation {
-    condition     = var.backup.retention_days >= 7
-    error_message = "Keep backups for at least 7 days."
+    condition     = var.backup.retention_days >= 7 && var.backup.retention_days <= 30
+    error_message = "Keep backups for 7 to 30 days. The list of deleted accounts, which a restore needs, goes back 35 days."
   }
 }

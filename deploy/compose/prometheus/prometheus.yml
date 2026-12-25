@@ -26,3 +26,7 @@ scrape_configs:
     static_configs: [{ targets: ["postgres-exporter:9187"] }]
   - job_name: redis-exporter
     static_configs: [{ targets: ["redis-exporter:9121"] }]
+  # By name lookup, so a stack without docker-compose.backup.yml has no such target instead of one that is down.
+  - job_name: backup
+    metrics_path: /metrics.txt
+    dns_sd_configs: [{ names: [backup], type: A, port: 9188 }]

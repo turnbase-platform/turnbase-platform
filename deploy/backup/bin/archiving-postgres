@@ -1,0 +1,6 @@
+#!/bin/bash
+# PostgreSQL as its own image starts it, plus continuous archiving. The settings come last, so a Compose file may
+# still give a `command` of its own. A quiet database hands over its last changes after five minutes: that is the
+# most that a lost machine can cost.
+set -euo pipefail
+exec docker-entrypoint.sh "$@" -c archive_mode=on -c "archive_command=archive-wal %p" -c archive_timeout=300

@@ -1,0 +1,136 @@
+#!/bin/bash
+# The part of restore.sh that runs in a container: the game files back into the platform's store, then the database
+# into its volume. The private key arrives on standard input and is only ever in this container's memory.
+#
+#   restore-data [--at UTC-TIME] [--timeline N] [--database ID] [--replace] < private.asc
+#   restore-data --deleted-accounts        prints the accounts deleted in the last 40 days
+set -euo pipefail
+. backup-env
+
+fail() { echo "restore: $*" >&2; exit 1; }
+say() { echo "restore: $*"; }
+
+at='' timeline='' database='' replace='' only_accounts=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    --at) at=$2; shift 2 ;;
+    --timeline) timeline=$2; shift 2 ;;
+    --database) database=$2; shift 2 ;;
+    --replace) replace=yes; shift ;;
+    --deleted-accounts) only_accounts=yes; shift ;;
+    *) fail "unknown option $1" ;;
+  esac
+done
+
+connect_mc || fail 'the store with the backups, or the one for the game files, does not answer'
+
+if [ -n "$only_accounts" ]; then
+  timeout 120 mc ls --json "backup/$BACKUP_BUCKET/deleted-accounts/" | jq -r '.key // empty'
+  exit
+fi
+
+umask 077
+cat > /tmp/private.asc
+grep -q 'BEGIN PGP PRIVATE KEY BLOCK' /tmp/private.asc || fail 'standard input is not a private key'
+# With the private key WAL-G can read the backups. It still writes with the public half inside it.
+export WALG_PGP_KEY_PATH=/tmp/private.asc
+
+[ -z "$at" ] || [[ $at =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail '--at takes a UTC time such as 2026-12-31T23:59:00Z'
+[ -z "$timeline" ] || [[ $timeline =~ ^[1-9][0-9]*$ ]] || fail '--timeline takes a number'
+
+if [ -z "$database" ]; then
+  mapfile -t databases < <(mc ls --json "backup/$BACKUP_BUCKET/postgres/" | jq -r '.key // empty | rtrimstr("/")')
+  case ${#databases[@]} in
+    0) fail 'there is no backup of a database' ;;
+    1) database=${databases[0]} ;;
+    *)
+      echo 'restore: there are backups of more than one database. Choose one with --database:' >&2
+      for id in "${databases[@]}"; do
+        echo "  $id, last file written $(mc ls --json --recursive "backup/$BACKUP_BUCKET/postgres/$id/" | jq -rs 'map(.lastModified) | max')" >&2
+      done
+      exit 1 ;;
+  esac
+fi
+use_database "$database"
+
+# Which full copy to start from. Not simply the newest: after an earlier restore the archive holds two histories
+# that share a beginning, and a copy made on the abandoned one leads nowhere. A copy fits if it was made on the
+# wanted timeline, or on one of its ancestors before the two parted.
+copies=$(timeout 120 wal-g backup-list --detail --json 2> /tmp/list.log) || { cat /tmp/list.log >&2; fail 'the backups cannot be listed'; }
+if [ -z "$timeline" ]; then
+  timeline=$( (jq -r '.[].backup_name[5:13]' <<< "$copies"
+    mc ls --json "backup/$BACKUP_BUCKET/postgres/$database/wal_005/" | jq -r '.key // empty | select(test("^[0-9A-F]{8}\\.history")) | .[0:8]') |
+    sort | tail -1)
+  [ -n "$timeline" ] || fail "there is no full copy of database $database"
+  timeline=$((16#$timeline))
+fi
+if [ "$timeline" -eq 1 ]; then
+  : > /tmp/history
+else
+  timeout 120 wal-g wal-fetch "$(printf %08X.history "$timeline")" /tmp/history > /tmp/fetch.log 2>&1 ||
+    { tail -5 /tmp/fetch.log >&2; fail "the record of timeline $timeline cannot be read. Is this the right private key?"; }
+fi
+lsn() { echo $((16#${1%/*} * 4294967296 + 16#${1#*/})); }
+branches="$timeline 9223372036854775807"
+while read -r parent parted _; do
+  [[ $parent =~ ^[0-9]+$ ]] && branches+=$'\n'"$parent $(lsn "$parted")"
+done < /tmp/history
+copy=''
+while read -r name finished_lsn finished_at; do
+  [ -z "$at" ] || [[ ! $finished_at > $at ]] || continue
+  while read -r branch parted; do
+    if [ $((16#${name:5:8})) -eq "$branch" ] && [ "$finished_lsn" -le "$parted" ]; then copy=$name; fi
+  done <<< "$branches"
+done < <(jq -r 'sort_by(.finish_time)[] | "\(.backup_name) \(.finish_lsn) \(.finish_time)"' <<< "$copies")
+[ -n "$copy" ] || fail "no full copy fits${at:+ $at}. The copies: $(jq -r '[.[] | "\(.backup_name) of \(.finish_time)"] | join(", ")' <<< "$copies")"
+
+if [ -s "$PGDATA/PG_VERSION" ]; then
+  [ -n "$replace" ] || fail 'the volume holds a database. --replace restores over it and keeps a copy of it'
+  [ ! -e "$PGDATA/postmaster.pid" ] || fail 'the volume holds a database that is running or was not stopped cleanly. Start and stop it first'
+  [ -z "$(ls -A /previous)" ] || fail 'the place for the old database is not empty'
+  say 'keeping a copy of the old database'
+  cp -a "$PGDATA/." /previous/
+fi
+find "$PGDATA" -mindepth 1 -delete
+
+say 'copying the game files back'
+timeout 3600 mc mirror --overwrite --quiet "backup/$BACKUP_BUCKET/game-files" "games/$GAMES_BUCKET" > /dev/null || fail 'the game files were not copied'
+
+say "fetching the full copy $copy"
+timeout 21600 wal-g backup-fetch "$PGDATA" "$copy" > /tmp/fetch.log 2>&1 || { tail -5 /tmp/fetch.log >&2; fail 'the full copy cannot be read. Is this the right private key?'; }
+
+# Archiving stays on: the first thing that the restored database hands over is where its history branches off.
+say 'replaying the changes made since'
+touch "$PGDATA/recovery.signal"
+chmod 700 "$PGDATA"
+settings=(-c listen_addresses= -c archive_mode=on -c "'archive_command=archive-wal %p'" -c "'restore_command=timeout 120 wal-g wal-fetch %f %p'"
+  -c recovery_target_action=promote -c "recovery_target_timeline=$timeline")
+if [ -n "$at" ]; then
+  # +00, because PostgreSQL does not know the zone "Z" yet when it reads its command line.
+  moment=${at/T/ }
+  settings+=(-c "'recovery_target_time=${moment%Z}+00'")
+fi
+if ! pg_ctl -s -w -t 21600 -l /tmp/postgres.log -o "${settings[*]}" start; then
+  grep -vE '^(INFO|DEBUG):' /tmp/postgres.log | tail -20 >&2
+  fail 'the changes were not replayed. With --at, the time must lie before the last change that was saved'
+fi
+sql() { psql -XAtq -v ON_ERROR_STOP=1 -U turnbase_owner -d turnbase "$@"; }
+until [ "$(sql -c 'select pg_is_in_recovery()')" = f ]; do sleep 1; done
+grep -q 'last completed transaction' /tmp/postgres.log &&
+  say "the last change that came back is of $(sed -n 's/.*last completed transaction was at log time //p' /tmp/postgres.log | tail -1)"
+
+# The passwords in the backup are those of the lost server. This one may have its own.
+sql > /dev/null <<'SQL'
+\getenv owner_password TURNBASE_DB_OWNER_PASSWORD
+\getenv app_password TURNBASE_DB_APP_PASSWORD
+alter role turnbase_owner password :'owner_password';
+alter role turnbase_app password :'app_password';
+SQL
+
+files=$(mc ls --json --recursive "games/$GAMES_BUCKET" | jq -r '.key // empty')
+missing=$(comm -23 <(sql -c "select bundle_object_key from game_version where status = 'ACTIVE' and bundle_object_key is not null" | sort) <(sort <<< "$files"))
+[ -z "$missing" ] || say "WARNING: these games were published just before the loss and their files are gone. Upload them again: $missing"
+
+sql -c 'checkpoint'
+pg_ctl -s -w -t 600 stop -m fast
+say 'the database is ready'

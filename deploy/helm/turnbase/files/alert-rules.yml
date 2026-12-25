@@ -200,3 +200,43 @@ groups:
         annotations:
           summary: "The Game Host {{ $labels.instance }} cannot ask its sandbox launcher how the games are doing, so a forbidden call would raise no alert"
           runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/SandboxesNotWatched.md
+
+  # Only where docker-compose.backup.yml runs. Elsewhere there are no such series, and none of these fires.
+  - name: turnbase-backup
+    rules:
+      - alert: BackupTooOld
+        expr: time() - turnbase_backup_last_success_timestamp_seconds > on (instance, part) turnbase_backup_max_age_seconds
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The backup of the {{ $labels.part }} is too old: a loss now would cost more than it should"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/BackupTooOld.md
+
+      # Until it is handed over, a change exists on this machine only.
+      - alert: WalArchivingStuck
+        expr: turnbase_backup_wal_waiting_seconds > 600
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The database's changes of the last {{ $value | humanizeDuration }} are not in the backup"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/WalArchivingStuck.md
+
+      - alert: BackupChainBroken
+        expr: turnbase_backup_chain_ok == 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "A piece of the database backup is missing, so a restore cannot get past it"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/BackupChainBroken.md
+
+      # The database is set up to archive, and the process that would raise the three alerts above says nothing.
+      - alert: BackupsNotWatched
+        expr: pg_settings_archive_timeout_seconds > 0 unless on () turnbase_backup_wal_waiting_seconds
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The backup process does not answer Prometheus, so nobody would notice that backups stopped"
+          runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/BackupsNotWatched.md

@@ -1,0 +1,139 @@
+#!/bin/bash
+# Everything that archiving does not do by itself, once a minute: the list of deleted accounts, the game files, a
+# full copy of the database every day, and a check that the copies can be used. It writes what it knows to a page
+# for Prometheus. A step that fails is tried again; the alerts tell somebody.
+set -uo pipefail
+. backup-env
+
+readonly PAGE=/run/metrics/metrics.txt
+readonly FULL_COPY_EVERY=$((24 * 3600)) CHECK_EVERY=3600 RETRY_AFTER=600
+declare -A last=([database]=0 [game-files]=0 [deletions]=0)
+declare -A max_age=([database]=$((26 * 3600)) [game-files]=1800 [deletions]=1800)
+chain_ok='' newest_timeline='' copy_tried=0 checked=0 connected=''
+
+say() { echo "$(date -u +%FT%TZ) $*"; }
+now() { date +%s; }
+sql() { timeout 30 psql -XAtq -v ON_ERROR_STOP=1 -d turnbase -c "$1"; }
+
+# One empty object for each account, so nothing here ever has to change or remove what is already there. A
+# restored database gets these deletions again (restore.sh).
+save_deletions() {
+  local deleted stored id
+  # A new platform makes its tables a few seconds after the database is up.
+  [ "$(sql "select to_regclass('app_user') is not null")" != f ] || return 0
+  deleted=$(sql "select user_id from app_user where deletion_reason = 'SELF_SERVICE' and deleted_at > now() - interval '35 days'") || return
+  stored=$(timeout 60 mc ls --json "backup/$BACKUP_BUCKET/deleted-accounts/" | jq -r '.key // empty') || return
+  for id in $(comm -23 <(sort <<< "$deleted") <(sort <<< "$stored")); do
+    timeout 30 mc pipe --quiet "backup/$BACKUP_BUCKET/deleted-accounts/$id" < /dev/null > /dev/null || return
+  done
+  last[deletions]=$(now)
+}
+
+# Without --remove: a file that is gone from the platform's store stays in the backup.
+copy_files() {
+  timeout 1500 mc mirror --overwrite --quiet "games/$GAMES_BUCKET" "backup/$BACKUP_BUCKET/game-files" > /dev/null || return
+  last[game-files]=$(now)
+}
+
+read_newest_copy() {
+  local copies
+  copies=$(timeout 120 wal-g backup-list --detail --json 2> /dev/null) || return
+  # With no copy at all, WAL-G prints nothing that is JSON.
+  jq -e . > /dev/null 2>&1 <<< "$copies" || copies='[]'
+  last[database]=$(jq '[.[].finish_time | sub("\\.[0-9]+"; "") | fromdate] | max // 0' <<< "$copies")
+  newest_timeline=$(jq -r 'if length == 0 then "" else max_by(.finish_time).backup_name[5:13] end' <<< "$copies")
+}
+
+copy_database() {
+  timeout 21600 wal-g backup-push "$PGDATA" --full --verify || return
+  read_newest_copy
+}
+
+# Every WAL file since the oldest full copy of this timeline must be there: nothing after a hole can be restored.
+# By name only. `wal-g wal-verify` reads the timeline's history file, and this machine cannot decrypt. Copies about
+# to expire are left out, because their WAL files may go a day earlier.
+check_chain() {
+  local copies names first hole
+  copies=$(timeout 120 wal-g backup-list --detail --json 2> /dev/null) || return
+  first=$(jq -r --arg timeline "$newest_timeline" '[.[] | select(.backup_name[5:13] == $timeline)
+    | select((.finish_time | sub("\\.[0-9]+"; "") | fromdate) > now - 25 * 86400) | .wal_file_name] | min // empty' <<< "$copies") || return
+  [ -n "$first" ] || return
+  names=$(timeout 120 mc ls --json "backup/$BACKUP_BUCKET/postgres/$(database_id)/wal_005/" | jq -r '.key // empty') || return
+  # 256 files of 16 MB make one log: the last eight digits count from 00000000 to 000000FF.
+  hole=$(grep -oE "^${newest_timeline}[0-9A-F]{16}\.[a-z0-9]+$" <<< "$names" | cut -c1-24 | sort -u | {
+    expected=$((16#${first:8:8} * 256 + 16#${first:16:8}))
+    found=''
+    while read -r name; do
+      [[ ! $name < $first ]] || continue
+      number=$((16#${name:8:8} * 256 + 16#${name:16:8}))
+      [ $number -eq $expected ] || { echo "before $name"; exit; }
+      expected=$((number + 1)) found=yes
+    done
+    [ -n "$found" ] || echo "at $first"
+  })
+  if [ -z "$hole" ]; then chain_ok=1; else
+    chain_ok=0
+    say "a WAL file is missing $hole"
+  fi
+}
+
+# Seconds that the oldest finished WAL file has waited to be handed over.
+wal_waiting() {
+  local oldest
+  oldest=$(find "$PGDATA/pg_wal/archive_status" -name '*.ready' -exec stat -c %Y {} + 2> /dev/null | sort -n | head -1)
+  echo $((${oldest:+$(now) - oldest} + 0))
+}
+
+write_page() {
+  {
+    echo '# TYPE turnbase_backup_last_success_timestamp_seconds gauge'
+    for part in "${!last[@]}"; do echo "turnbase_backup_last_success_timestamp_seconds{part=\"$part\"} ${last[$part]}"; done
+    echo '# TYPE turnbase_backup_max_age_seconds gauge'
+    for part in "${!max_age[@]}"; do echo "turnbase_backup_max_age_seconds{part=\"$part\"} ${max_age[$part]}"; done
+    echo '# TYPE turnbase_backup_wal_waiting_seconds gauge'
+    echo "turnbase_backup_wal_waiting_seconds $(wal_waiting)"
+    if [ -n "$chain_ok" ]; then
+      echo '# TYPE turnbase_backup_chain_ok gauge'
+      echo "turnbase_backup_chain_ok $chain_ok"
+    fi
+  } > "$PAGE.new" && mv "$PAGE.new" "$PAGE"
+}
+
+one_pass() {
+  if [ -z "$connected" ]; then
+    connect_mc || { say 'a store does not answer'; return; }
+    read_newest_copy || { say 'the list of copies cannot be read'; return; }
+    connected=yes
+  fi
+  save_deletions || say 'the deleted accounts were not saved'
+  copy_files || say 'the game files were not copied'
+
+  # A restore starts a new timeline. Until it has a full copy, a second restore would have to go through the first.
+  local timeline
+  timeline=$(sql "select substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8)") || return
+  if [ $(($(now) - last[database])) -ge $FULL_COPY_EVERY ] || [ "$timeline" != "$newest_timeline" ]; then
+    if [ $(($(now) - copy_tried)) -ge $RETRY_AFTER ]; then
+      copy_tried=$(now)
+      write_page
+      say 'a full copy of the database starts'
+      if copy_database; then say 'the full copy is done'; else say 'the full copy failed'; fi
+      checked=0
+    fi
+  fi
+
+  if [ "${last[database]}" -gt 0 ] && [ $(($(now) - checked)) -ge $CHECK_EVERY ]; then
+    checked=$(now)
+    check_chain || say 'the chain of WAL files could not be checked'
+  fi
+}
+
+trap 'kill $(jobs -p) 2> /dev/null; exit 0' TERM INT
+use_database "$(database_id)"
+write_page
+httpd -f -p 9188 -h "$(dirname "$PAGE")" &
+while :; do
+  one_pass
+  write_page
+  sleep "${BACKUP_PASS_SECONDS:-60}" &
+  wait $!
+done

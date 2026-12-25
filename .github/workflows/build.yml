@@ -93,6 +93,12 @@ jobs:
         # rather than rebuilding, so the image build needs no network access to Maven.
         run: docker build -t turnbase/platform:ci .
 
+      - name: Backup and restore
+        # Loses a server and builds it again from its backup (ADR-0025). A backup that nobody restores is a hope.
+        run: |
+          docker tag turnbase/platform:ci turnbase/platform:dev
+          deploy/backup/test/round-trip.sh
+
       - name: Trivy scan — image
         # One scan per target (IMP-M20-13): every severity lands in one JSON result, which is
         # the report (summary below, artifact) and the gate (next step). platform-operations.md

@@ -18,16 +18,25 @@ resource "ovh_cloud_storage_object_bucket_lifecycle" "backup" {
 
   rules = [
     {
-      id                                = "expire-backups"
-      status                            = "ENABLED"
-      expiration                        = { days = var.backup.retention_days }
-      noncurrent_version_expiration     = { noncurrent_days = 7 }
-      abort_incomplete_multipart_upload = { days_after_initiation = 1 }
+      id         = "expire-database-copies"
+      status     = "ENABLED"
+      filter     = { prefix = "postgres/" }
+      expiration = { days = var.backup.retention_days }
     },
     {
-      id         = "remove-delete-markers"
+      # Longer than any copy of the database: a restore repeats the deletions made since the copy.
+      id         = "expire-deletion-list"
       status     = "ENABLED"
-      expiration = { expired_object_delete_marker = true }
+      filter     = { prefix = "deleted-accounts/" }
+      expiration = { days = var.backup.retention_days + 10 }
+    },
+    {
+      # The whole bucket. The game files have no other rule: they are as old as the games.
+      id                                = "expire-replaced-versions"
+      status                            = "ENABLED"
+      expiration                        = { expired_object_delete_marker = true }
+      noncurrent_version_expiration     = { noncurrent_days = 30 }
+      abort_incomplete_multipart_upload = { days_after_initiation = 1 }
     },
   ]
 }

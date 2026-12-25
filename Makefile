@@ -1,4 +1,4 @@
-.PHONY: e2e reset-db seed env check-env up
+.PHONY: e2e reset-db seed env check-env up up-backup backup-key
 
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml
 
@@ -36,11 +36,24 @@ ENV_FILE := deploy/compose/.env
 env:
 	@test -f $(ENV_FILE) || { cp deploy/compose/.env.example $(ENV_FILE) && echo "created $(ENV_FILE) from .env.example"; }
 
-# Every variable the compose files mark `:?... is required` must be set and non-empty.
+# Every variable the compose files mark `:?... is required` must be set and non-empty. The backup files count
+# only for the target that uses them.
+ENV_FOR := docker-compose.yml docker-compose.observability.yml
+
 check-env: env
-	@missing=$$(for v in $$(grep -ho '\$${[A-Z0-9_]*:?' deploy/compose/docker-compose*.yml | sed 's/[$${:?]//g' | sort -u); do \
+	@missing=$$(for v in $$(grep -ho '\$${[A-Z0-9_]*:?' $(addprefix deploy/compose/,$(ENV_FOR)) | sed 's/[$${:?]//g' | sort -u); do \
 	  grep -Eq "^$$v=.+" $(ENV_FILE) || echo $$v; done); \
 	if [ -n "$$missing" ]; then echo "missing or empty in $(ENV_FILE):" $$missing >&2; exit 1; fi
 
 up: check-env
 	$(COMPOSE) up -d --wait
+
+# ADR-0025: the key pair for the backups, once. It never replaces one.
+backup-key:
+	./deploy/backup/new-key.sh
+
+# The core profile with continuous backup, and a stand-in for the remote store.
+up-backup: ENV_FOR += docker-compose.backup.yml docker-compose.backup-store.yml
+up-backup: check-env
+	@test -f .secrets/backup/public.asc || ./deploy/backup/new-key.sh
+	$(COMPOSE) -f deploy/compose/docker-compose.backup.yml -f deploy/compose/docker-compose.backup-store.yml up -d --build --wait

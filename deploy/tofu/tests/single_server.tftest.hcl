@@ -99,11 +99,18 @@ run "backups_expire_and_the_server_cannot_delete_them" {
     error_message = "An overwritten backup must stay recoverable."
   }
   assert {
+    condition = {
+      for rule in ovh_cloud_storage_object_bucket_lifecycle.backup.rules :
+      try(rule.filter.prefix, "") => rule.expiration.days if rule.status == "ENABLED" && try(rule.expiration.days, null) != null
+    } == { "postgres/" = 30, "deleted-accounts/" = 40 }
+    error_message = "Copies of the database expire after 30 days, the list of deleted accounts later, and game files never."
+  }
+  assert {
     condition = anytrue([
       for rule in ovh_cloud_storage_object_bucket_lifecycle.backup.rules :
-      rule.status == "ENABLED" && try(rule.expiration.days, null) == 30 && try(rule.noncurrent_version_expiration.noncurrent_days, null) == 7
+      rule.status == "ENABLED" && try(rule.filter.prefix, null) == null && try(rule.noncurrent_version_expiration.noncurrent_days, null) == 30
     ])
-    error_message = "Backups expire after 30 days, their old versions 7 days later."
+    error_message = "A replaced file stays recoverable for 30 days."
   }
   assert {
     condition = toset(jsondecode(ovh_cloud_project_user_s3_policy.backup.policy).Statement[0].Action) == toset([

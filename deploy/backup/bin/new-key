@@ -1,0 +1,8 @@
+#!/bin/sh
+# Prints a new key pair, the public half first. Nothing is written: the caller decides where the private half goes.
+set -eu
+export GNUPGHOME=/tmp/gnupg
+mkdir -m 700 "$GNUPGHOME"
+gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key turnbase-backup rsa4096 encr,cert never
+gpg --batch --armor --export turnbase-backup
+gpg --batch --pinentry-mode loopback --passphrase '' --armor --export-secret-keys turnbase-backup

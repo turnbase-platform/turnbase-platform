@@ -1,0 +1,24 @@
+{
+  "Rules": [
+    {
+      "ID": "expire-database-copies",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "postgres/" },
+      "Expiration": { "Days": 30 }
+    },
+    {
+      "ID": "expire-deletion-list",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "deleted-accounts/" },
+      "Expiration": { "Days": 40 }
+    },
+    {
+      "ID": "expire-replaced-versions",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "" },
+      "Expiration": { "ExpiredObjectDeleteMarker": true },
+      "NoncurrentVersionExpiration": { "NoncurrentDays": 30 },
+      "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 }
+    }
+  ]
+}

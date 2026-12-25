@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every alert has a runbook page and links to it, and every page belongs to an alert. Run from anywhere.
+# Every alert has a runbook page and links to it, and every page belongs to an alert, except the restore procedure. Run from anywhere.
 set -uo pipefail
 cd "$(dirname "$0")"
 RULES=../helm/turnbase/files/alert-rules.yml
@@ -21,7 +21,7 @@ while read -r name url; do
 done <<<"$rules"
 
 for page in *.md; do
-  [ "$page" = README.md ] && continue
+  case $page in README.md | Restore*) continue ;; esac
   grep -q "^${page%.md} " <<<"$rules" || fail "page $page belongs to no alert"
 done
 

@@ -116,6 +116,19 @@ class UserSessionRepository {
         .update();
   }
 
+  int revokeAll(String reason, Instant revokedAt) {
+    return jdbcClient
+        .sql(
+            """
+            update user_session
+            set revoked_at = :revokedAt, revoked_reason = :reason
+            where revoked_at is null
+            """)
+        .param("revokedAt", Timestamp.from(revokedAt))
+        .param("reason", reason)
+        .update();
+  }
+
   private static UserSession mapRow(ResultSet rs, int rowNum) throws SQLException {
     return new UserSession(
         rs.getObject("session_id", UUID.class),

@@ -201,3 +201,72 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: "A finished game has waited 16m 0s for its Game Host to end it", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/TeardownOwed.md"}
+
+  # A daily copy that stops: the test clock starts at 0, so the copy of minute 0 is too old after 26 hours.
+  - interval: 5m
+    input_series:
+      - series: 'turnbase_backup_last_success_timestamp_seconds{instance="b",part="database"}'
+        values: '0x400'
+      - series: 'turnbase_backup_last_success_timestamp_seconds{instance="b",part="deletions"}'
+        values: '0+300x400'
+      - series: 'turnbase_backup_max_age_seconds{instance="b",part="database"}'
+        values: '93600x400'
+      - series: 'turnbase_backup_max_age_seconds{instance="b",part="deletions"}'
+        values: '1800x400'
+    alert_rule_test:
+      - {eval_time: 26h, alertname: BackupTooOld, exp_alerts: []}
+      - eval_time: 26h20m
+        alertname: BackupTooOld
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: b, part: database}
+            exp_annotations: {summary: "The backup of the database is too old: a loss now would cost more than it should", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/BackupTooOld.md"}
+
+  # Archiving stops for a while and catches up. A file that waits for one slow upload is no alert.
+  - interval: 15s
+    input_series:
+      - series: 'turnbase_backup_wal_waiting_seconds{instance="b"}'
+        values: '0x4 30x4 0x11 0+15x79 0x20'
+      - series: 'pg_settings_archive_timeout_seconds{instance="p"}'
+        values: '300x130'
+    alert_rule_test:
+      - {eval_time: 2m, alertname: WalArchivingStuck, exp_alerts: []}
+      - {eval_time: 14m, alertname: WalArchivingStuck, exp_alerts: []}
+      - {eval_time: 27m, alertname: WalArchivingStuck, exp_alerts: []}
+      - {eval_time: 27m, alertname: BackupsNotWatched, exp_alerts: []}
+      - eval_time: 20m
+        alertname: WalArchivingStuck
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: b}
+            exp_annotations: {summary: "The database's changes of the last 14m 30s are not in the backup", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/WalArchivingStuck.md"}
+
+  # A hole in the chain, and later the backup process is gone.
+  - interval: 15s
+    input_series:
+      - series: 'turnbase_backup_chain_ok{instance="b"}'
+        values: '1x8 0x8'
+      - series: 'turnbase_backup_wal_waiting_seconds{instance="b"}'
+        values: '0x16 stale'
+      - series: 'pg_settings_archive_timeout_seconds{instance="p"}'
+        values: '300x60'
+    alert_rule_test:
+      - {eval_time: 2m, alertname: BackupChainBroken, exp_alerts: []}
+      - eval_time: 3m
+        alertname: BackupChainBroken
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: b}
+            exp_annotations: {summary: "A piece of the database backup is missing, so a restore cannot get past it", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/BackupChainBroken.md"}
+      - {eval_time: 8m, alertname: BackupsNotWatched, exp_alerts: []}
+      - eval_time: 10m
+        alertname: BackupsNotWatched
+        exp_alerts:
+          - exp_labels: {severity: critical, instance: p}
+            exp_annotations: {summary: "The backup process does not answer Prometheus, so nobody would notice that backups stopped", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/BackupsNotWatched.md"}
+
+  # A platform without backups of its own, for instance on a managed database: no alert.
+  - interval: 15s
+    input_series:
+      - series: 'pg_settings_archive_timeout_seconds{instance="p"}'
+        values: '0x60'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: BackupsNotWatched, exp_alerts: []}
+      - {eval_time: 10m, alertname: BackupTooOld, exp_alerts: []}

@@ -15,6 +15,7 @@
 #
 #   docker compose up -d                 # this file alone — core profile
 #   docker compose -f docker-compose.yml -f docker-compose.observability.yml up -d   # full
+#   make up-backup                       # with continuous backup (docker-compose.backup.yml)
 
 services:
   postgres:
@@ -24,6 +25,8 @@ services:
       POSTGRES_USER: turnbase_owner
       POSTGRES_PASSWORD: ${TURNBASE_DB_OWNER_PASSWORD:?TURNBASE_DB_OWNER_PASSWORD is required}
       POSTGRES_DB: turnbase
+      # A damaged page is noticed when it is read. New volumes only.
+      POSTGRES_INITDB_ARGS: --data-checksums
       # Read by 01-roles.sql's `\getenv` (secrets-and-configuration.md §4) — not consumed by
       # the postgres image itself.
       TURNBASE_DB_APP_PASSWORD: ${TURNBASE_DB_APP_PASSWORD:?TURNBASE_DB_APP_PASSWORD is required}

@@ -41,6 +41,8 @@ public class SessionService {
    */
   public static final String GUEST_EXPIRED_REASON = "GUEST_EXPIRED";
 
+  static final String RESTORED_REASON = "RESTORED";
+
   private static final int MAX_ATTEMPTS = 5;
 
   private final UserSessionRepository sessions;
@@ -123,6 +125,14 @@ public class SessionService {
         eventPublisher.publishEvent(new SessionRevokedEvent(sessionId, userId, reason));
       }
     }
+  }
+
+  /**
+   * Ends every session of a database that came back from a backup (ADR-0025). No event: nobody can
+   * be connected yet. Returns how many sessions ended.
+   */
+  public int revokeAllAfterRestore() {
+    return sessions.revokeAll(RESTORED_REASON, Instant.now());
   }
 
   /**

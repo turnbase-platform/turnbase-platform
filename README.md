@@ -52,7 +52,7 @@ Modulith failure.
 `8080` serves HTTP/WebSocket/game assets; `8081` is the management port (health, readiness,
 liveness). Readiness does not depend on the Game Host — see `local-environment.md` §3.
 
-The whole stack: `make up`. Every game runs in a gVisor sandbox of its own
+The whole stack: `make up`. With automatic backups: `make up-backup`, and [`Restore.md`](deploy/runbooks/Restore.md) says how to get them back. Every game runs in a gVisor sandbox of its own
 ([ADR-0023](https://github.com/turnbase-platform/turnbase/blob/master/docs/decisions/0023-every-game-in-its-own-gvisor-sandbox.md)),
 started by the `game-sandbox` service. On a Linux machine with AppArmor, load its profile once per boot, or that service
 does not start: `sudo apparmor_parser -r deploy/compose/sandbox/apparmor`. `deploy/compose/sandbox/` and
