@@ -31,6 +31,13 @@ class ConnectionPoolSizeTest {
           assertThat(pool.getMaximumPoolSize()).isEqualTo(10);
           // Unset (-1): Hikari then makes the pool fixed-size at its maximum.
           assertThat(pool.getMinimumIdle()).isEqualTo(-1);
+          // IMP-M22-18: a database that is away is noticed in seconds.
+          assertThat(pool.getConnectionTimeout()).isEqualTo(5000);
+          assertThat(pool.getValidationTimeout()).isEqualTo(2000);
+          assertThat(pool.getDataSourceProperties())
+              .containsEntry("connectTimeout", "5")
+              .containsEntry("socketTimeout", "30")
+              .containsEntry("tcpKeepAlive", "true");
         });
   }
 

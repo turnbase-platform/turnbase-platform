@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -68,7 +69,8 @@ class RateLimitRedisClientIT {
   }
 
   private static String whoAmI(DataRedisConnectionDetails details) {
-    RedisClient client = new RedisRateLimiterConfig().rateLimitRedisClient(details);
+    RedisClient client =
+        new RedisRateLimiterConfig().rateLimitRedisClient(details, Duration.ofSeconds(3));
     try (StatefulRedisConnection<String, String> connection = client.connect()) {
       return connection.sync().aclWhoami();
     } finally {

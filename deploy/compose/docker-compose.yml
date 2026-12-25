@@ -19,6 +19,7 @@
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: turnbase_owner
       POSTGRES_PASSWORD: ${TURNBASE_DB_OWNER_PASSWORD:?TURNBASE_DB_OWNER_PASSWORD is required}
@@ -39,6 +40,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     # noeviction + appendonly are required, not tuning (ADR-0008, room-lifecycle.md §1.5,
     # local-environment.md §2) — under any allkeys-* policy, memory pressure can evict a
     # liveness lease and permit a wrongful ownership takeover with no error anywhere.
@@ -66,6 +68,7 @@ services:
 
   minio:
     image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    restart: unless-stopped
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
@@ -115,6 +118,7 @@ services:
       context: ../..
       dockerfile: Dockerfile
     image: turnbase/platform:dev
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
@@ -177,6 +181,7 @@ services:
   # and no Ingress, hence the fall-through.
   frontend:
     image: turnbase/frontend:dev
+    restart: unless-stopped
     depends_on:
       platform:
         condition: service_healthy

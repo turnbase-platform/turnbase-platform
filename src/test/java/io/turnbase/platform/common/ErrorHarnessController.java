@@ -71,6 +71,11 @@ class ErrorHarnessController {
     throw new RateLimitExceededException("Too many requests.", 30);
   }
 
+  @PostMapping("/datastore-away")
+  void datastoreAway() {
+    throw new org.springframework.data.redis.RedisConnectionFailureException("redis:6379 refused");
+  }
+
   @PostMapping("/service-unavailable")
   String serviceUnavailable() {
     throw new ServiceUnavailableException("Object storage is unreachable.");

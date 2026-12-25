@@ -18,12 +18,25 @@ spring:
       # idle-in-transaction for the whole run and CREATE INDEX CONCURRENTLY waits on it forever.
       # A session-level lock still serialises pods; schema-migrations.md § CREATE INDEX CONCURRENTLY.
       transactional-lock: false
+    # A connection of its own: a migration may run for longer than the pool's socketTimeout below.
+    url: ${spring.datasource.url}
+    user: ${spring.datasource.username}
+    password: ${spring.datasource.password}
   datasource:
     hikari:
       # IMP-M17-03, FR-DBQ-005: explicit, never Hikari's library default. 10 is the value that default
       # had been, so setting it changed no behaviour; IMP-M17-04 chooses the real one. Fixed-size
       # (minimum-idle stays at its default, the maximum). local-environment.md §7.9.
       maximum-pool-size: ${SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE:10}
+      # IMP-M22-18: with PostgreSQL down or silent a request is refused in seconds, not after
+      # Hikari's 30 s. socketTimeout (seconds) ends a statement whose answer never comes, for
+      # instance after a failover; without it a lost peer holds its connection for many minutes.
+      connection-timeout: 5000 # ms
+      validation-timeout: 2000 # ms
+      data-source-properties:
+        connectTimeout: 5
+        socketTimeout: 30
+        tcpKeepAlive: true
   data:
     # local-environment.md §7.9. Tiers 1-5's buckets (rate-limiting.md, IMP-M1-02) — the only
     # Redis consumer in this repo today. Host + port, never `url`: Spring Boot's `url` overrides
@@ -31,6 +44,10 @@ spring:
     redis:
       host: ${SPRING_DATA_REDIS_HOST:localhost}
       port: ${SPRING_DATA_REDIS_PORT:6379}
+      # IMP-M22-18: Lettuce's default is 60 s. A command given while Redis is away waits this long
+      # for it to come back, so a blip goes unnoticed and an outage is refused quickly.
+      timeout: 3s
+      connect-timeout: 2s
 
 server:
   port: 8080
@@ -124,7 +141,6 @@ turnbase:
     lease:
       ttl: ${TURNBASE_ROOM_LEASE_TTL:10s}
       renew-interval: ${TURNBASE_ROOM_LEASE_RENEW_INTERVAL:3s}
-      self-evict-after: ${TURNBASE_ROOM_LEASE_SELF_EVICT_AFTER:6s}
   # local-environment.md §7.8 (IMP-GATE-87). Heartbeat interval and lease TTL are handed to the Game
   # Host in RegisterResponse; the TTL is three intervals, under NFR-REL-002's 30s.
   orchestration:

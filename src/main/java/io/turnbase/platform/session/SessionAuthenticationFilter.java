@@ -11,10 +11,13 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.security.Principal;
 import org.jspecify.annotations.Nullable;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
  * Resolves the {@code turnbase_session} cookie (rest-conventions.md § Authentication) against
@@ -47,9 +50,15 @@ public class SessionAuthenticationFilter extends OncePerRequestFilter {
 
   private final SessionService sessionService;
   private final String cookieName;
+  private final ObjectProvider<HandlerExceptionResolver> exceptionResolver;
 
-  SessionAuthenticationFilter(SessionService sessionService, SessionCookies sessionCookies) {
+  SessionAuthenticationFilter(
+      SessionService sessionService,
+      SessionCookies sessionCookies,
+      @Qualifier("handlerExceptionResolver")
+          ObjectProvider<HandlerExceptionResolver> exceptionResolver) {
     this.sessionService = sessionService;
+    this.exceptionResolver = exceptionResolver;
     this.cookieName = sessionCookies.name();
   }
 
@@ -63,7 +72,17 @@ public class SessionAuthenticationFilter extends OncePerRequestFilter {
       return;
     }
 
-    switch (sessionService.resolve(token)) {
+    SessionService.Resolution resolution;
+    try {
+      resolution = sessionService.resolve(token);
+    } catch (RuntimeException e) {
+      // The session store is away. Outside DispatcherServlet nothing else would shape the answer.
+      if (exceptionResolver.getObject().resolveException(request, response, null, e) == null) {
+        throw e;
+      }
+      return;
+    }
+    switch (resolution) {
       case SessionService.Resolution.Valid valid ->
           filterChain.doFilter(new PrincipalRequestWrapper(request, valid.user()), response);
       case SessionService.Resolution.Invalid invalid -> {

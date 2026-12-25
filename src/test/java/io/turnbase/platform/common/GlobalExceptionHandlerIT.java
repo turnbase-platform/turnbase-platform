@@ -160,6 +160,16 @@ class GlobalExceptionHandlerIT extends PostgresIntegrationTest {
   }
 
   @Test
+  void aDatastoreThatIsAwayIsServiceUnavailableForNowAndNamesNoDatastore() throws Exception {
+    ResponseEntity<String> response = post("/datastore-away", null, MediaType.APPLICATION_JSON);
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+    assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("5");
+    assertThat(parse(response).get("type")).isEqualTo(PROBLEM_BASE + "service-unavailable");
+    assertThat(response.getBody()).doesNotContainIgnoringCase("redis");
+  }
+
+  @Test
   void roomUnavailableRetryCarriesRetryAfterMsAndTheRetryAfterHeader() throws Exception {
     ResponseEntity<String> response =
         post("/room-unavailable-retry", null, MediaType.APPLICATION_JSON);

@@ -27,6 +27,8 @@ import org.springframework.context.annotation.FilterType;
 public class TurnBaseApplication {
 
   public static void main(String[] args) {
-    SpringApplication.run(TurnBaseApplication.class, args);
+    SpringApplication application = new SpringApplication(TurnBaseApplication.class);
+    application.addListeners(new BrokenInstanceExit());
+    application.run(args);
   }
 }

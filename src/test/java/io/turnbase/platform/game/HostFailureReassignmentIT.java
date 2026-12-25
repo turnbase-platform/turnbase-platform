@@ -6,6 +6,7 @@ import io.grpc.Server;
 import io.grpc.Status;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.stub.StreamObserver;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.turnbase.grpc.gamehost.v1.Effect;
 import io.turnbase.grpc.gamehost.v1.GameHostServiceGrpc;
 import io.turnbase.grpc.gamehost.v1.ProcessInputRequest;
@@ -596,6 +597,13 @@ class HostFailureReassignmentIT extends PostgresIntegrationTest {
           beats.shutdown();
           beats = Executors.newSingleThreadScheduledExecutor();
         }
+        assertThat(
+                context
+                    .getBean(MeterRegistry.class)
+                    .get("turnbase.session.moves")
+                    .counter()
+                    .count())
+            .isPositive();
       } finally {
         beats.shutdownNow();
         context.close();

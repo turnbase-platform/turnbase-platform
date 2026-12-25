@@ -1118,7 +1118,7 @@
         "h": 8
       },
       "type": "timeseries",
-      "title": "Games given up after repeated failures",
+      "title": "Games given up, and games moved off a lost Game Host",
       "datasource": {
         "type": "prometheus",
         "uid": "prom"
@@ -1130,11 +1130,20 @@
             "uid": "prom"
           },
           "expr": "sum(increase(turnbase_game_sessions_failed_total[5m]))",
-          "legendFormat": "games",
+          "legendFormat": "given up",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          },
+          "expr": "sum(increase(turnbase_session_moves_total[5m]))",
+          "legendFormat": "moved",
+          "refId": "B"
         }
       ],
-      "description": "Each one put its players back into the lobby.",
+      "description": "A game given up put its players back into the lobby. A moved game went on.",
       "fieldConfig": {
         "defaults": {
           "min": 0,
@@ -1152,7 +1161,7 @@
         "legend": {
           "displayMode": "list",
           "placement": "bottom",
-          "showLegend": false
+          "showLegend": true
         },
         "tooltip": {
           "mode": "multi",

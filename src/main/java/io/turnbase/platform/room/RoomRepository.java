@@ -84,13 +84,19 @@ class RoomRepository {
   @Transactional
   CreatedRoom createRoom(UUID creatorId, CreateRoomRequest request, CreatableGame game) {
     UUID roomId = UUID.randomUUID();
+    // The CTE locks the creator's row until commit (IMP-M22-18). Without it two requests sent
+    // together each find no current room to release, the player ends up in both rooms, and every
+    // later create or join fails. NO KEY UPDATE does not block the foreign-key checks of others.
     jdbcClient
         .sql(
             """
             insert into room (room_id, game_id, game_version, host_user_id, visibility, state,
                                spectating_enabled, invite_code, version)
-            values (:roomId, :gameId, :gameVersion, :hostUserId, :visibility, 'LOBBY',
-                    :spectatingEnabled, :inviteCode, 0)
+            with creator as materialized (
+              select user_id from app_user where user_id = :hostUserId for no key update)
+            select :roomId, :gameId, :gameVersion, user_id, :visibility, 'LOBBY',
+                   :spectatingEnabled, :inviteCode, 0
+              from creator
             """)
         .param("roomId", roomId)
         .param("gameId", game.gameId())
@@ -243,15 +249,19 @@ class RoomRepository {
     RoomForJoin room =
         jdbcClient
             .sql(
+                // Locking, it takes the caller's row too, for the reason given in createRoom.
                 """
+                with caller as materialized (
+                  select username from app_user where user_id = :userId %s)
                 select r.room_id, r.visibility, r.state, r.spectating_enabled, r.host_user_id,
                        r.invite_code, gv.supports_spectators, gv.supports_mid_game_join,
-                       (select username from app_user where user_id = :userId) as caller_username
+                       (select username from caller) as caller_username
                 from room r
                 join game_version gv on gv.game_id = r.game_id and gv.version = r.game_version
                 where r.room_id = :roomId
+                %s
                 """
-                    + (lock ? "for update" : ""))
+                    .formatted(lock ? "for no key update" : "", lock ? "for update" : ""))
             .param("roomId", roomId)
             .param("userId", userId)
             .query(RoomReadRepository::mapRoomForJoin)

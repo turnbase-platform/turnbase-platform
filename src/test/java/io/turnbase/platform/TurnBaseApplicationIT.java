@@ -1,6 +1,15 @@
 package io.turnbase.platform;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Duration;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.SpringApplicationRunListener;
+import org.springframework.context.ConfigurableApplicationContext;
 
 /**
  * Boots the real application through its own {@code main}, on ephemeral ports, against a real
@@ -13,6 +22,9 @@ import org.junit.jupiter.api.Test;
  * than through {@code @ServiceConnection} — that annotation only wires a {@code TestContext}, which
  * this test does not create.
  *
+ * <p>Closes the application it started. {@code main} registers {@link BrokenInstanceExit}, so one
+ * left running ends this JVM, and every test after it, once its Redis container is gone.
+ *
  * <p>Keeps its own boot: boot behaviour is what it tests. (IMP-M20-10)
  *
  * <p>Requirements protected: {@code platform-operations.md} FR-DB-001.
@@ -21,20 +33,36 @@ class TurnBaseApplicationIT extends PostgresIntegrationTest {
 
   @Test
   void mainStartsTheApplication() {
-    TurnBaseApplication.main(
-        new String[] {
-          "--server.port=0",
-          "--management.server.port=0",
-          "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
-          "--spring.datasource.username=" + POSTGRES.getUsername(),
-          "--spring.datasource.password=" + POSTGRES.getPassword(),
-          "--turnbase.artifact-store.endpoint=" + MINIO.getS3URL(),
-          "--turnbase.artifact-store.bucket=" + ARTIFACT_BUCKET,
-          "--turnbase.artifact-store.access-key=" + MINIO.getUserName(),
-          "--turnbase.artifact-store.secret-key=" + MINIO.getPassword(),
-          "--turnbase.admin.username=admin",
-          "--turnbase.admin.password=admin",
-          "--spring.data.redis.url=" + redisUrl()
-        });
+    AtomicReference<ConfigurableApplicationContext> started = new AtomicReference<>();
+    SpringApplicationRunListener listener =
+        new SpringApplicationRunListener() {
+          @Override
+          public void ready(ConfigurableApplicationContext context, @Nullable Duration timeTaken) {
+            started.set(context);
+          }
+        };
+
+    SpringApplication.withHook(
+        application -> listener,
+        () ->
+            TurnBaseApplication.main(
+                new String[] {
+                  "--server.port=0",
+                  "--management.server.port=0",
+                  "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                  "--spring.datasource.username=" + POSTGRES.getUsername(),
+                  "--spring.datasource.password=" + POSTGRES.getPassword(),
+                  "--turnbase.artifact-store.endpoint=" + MINIO.getS3URL(),
+                  "--turnbase.artifact-store.bucket=" + ARTIFACT_BUCKET,
+                  "--turnbase.artifact-store.access-key=" + MINIO.getUserName(),
+                  "--turnbase.artifact-store.secret-key=" + MINIO.getPassword(),
+                  "--turnbase.admin.username=admin",
+                  "--turnbase.admin.password=admin",
+                  "--spring.data.redis.url=" + redisUrl()
+                }));
+
+    try (ConfigurableApplicationContext context = Objects.requireNonNull(started.get())) {
+      assertThat(context.isRunning()).isTrue();
+    }
   }
 }

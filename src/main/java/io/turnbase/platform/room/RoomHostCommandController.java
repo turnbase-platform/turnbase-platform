@@ -101,7 +101,8 @@ class RoomHostCommandController {
           e.code(),
           e.message(),
           e.details().isEmpty() ? Map.of() : Map.of("details", e.details()));
-    } catch (RoomUnavailableRetryException e) {
+    } catch (RuntimeException failure) {
+      RoomUnavailableRetryException e = RoomUnavailableRetryException.orRethrow(failure);
       errors.send(
           principal,
           roomId,

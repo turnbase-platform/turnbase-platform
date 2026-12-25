@@ -18,7 +18,12 @@ groups:
           runbook_url: https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/ServiceDown.md
 
       - alert: PostgresDown
-        expr: pg_up == 0
+        # A PostgreSQL that hangs takes its exporter along, which no setting of the exporter prevents.
+        # Then the platform is the witness: it waits for connections in vain.
+        expr: |
+          pg_up == 0
+            or up{job="postgres-exporter"} == 0
+              and on () sum(increase(hikaricp_connections_timeout_total[2m])) > 0
         for: 30s
         labels:
           severity: critical

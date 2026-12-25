@@ -64,6 +64,25 @@ tests:
           - exp_labels: {severity: critical, instance: r}
             exp_annotations: {summary: "Redis does not accept connections", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/RedisDown.md"}
 
+  # A PostgreSQL that hangs takes its exporter along. The platform's waits tell it from an exporter that is down (from 20m).
+  - interval: 15s
+    input_series:
+      - series: 'up{job="postgres-exporter",instance="pg"}'
+        values: '1x40 0x19 1x20 0x40'
+      - series: 'pg_up{job="postgres-exporter",instance="pg"}'
+        values: '1x40 stale _x18 1x20 stale'
+      - series: 'hikaricp_connections_timeout_total{job="platform",instance="p"}'
+        values: '0x40 1+1x18 19x80'
+    alert_rule_test:
+      - {eval_time: 10m, alertname: PostgresDown, exp_alerts: []}
+      - eval_time: 12m
+        alertname: PostgresDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: postgres-exporter, instance: pg}
+            exp_annotations: {summary: "PostgreSQL does not accept connections", runbook_url: "https://github.com/turnbase-platform/turnbase-platform/blob/master/deploy/runbooks/PostgresDown.md"}
+      - {eval_time: 17m, alertname: PostgresDown, exp_alerts: []}
+      - {eval_time: 24m, alertname: PostgresDown, exp_alerts: []}
+
   # In Kubernetes the pods of a service that is gone are no targets any more.
   - interval: 15s
     input_series:

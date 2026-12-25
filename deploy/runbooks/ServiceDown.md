@@ -16,6 +16,6 @@ A service named in the alert has not answered Prometheus for a minute.
 
 ## Fix
 
-Start it again: `docker compose up -d <service>`, or delete the pod in Kubernetes. If the Game Host does not start with Compose because the
-platform is unhealthy, run `docker compose restart platform` first. If it stops again, the log says why. After a bad
+A service that crashes is started again by itself, so one that stays away either keeps crashing or was stopped by someone. Start it:
+`docker compose up -d <service>`, or delete the pod in Kubernetes. If it stops again, the log says why. After a bad
 release, go back to the previous image. Out of memory: give the container more, then look at the JVM panels for what grew.

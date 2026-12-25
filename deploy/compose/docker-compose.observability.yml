@@ -49,6 +49,9 @@ services:
     environment:
       REDIS_ADDR: redis://redis:6379
       REDIS_PASSWORD: ${TURNBASE_REDIS_PASSWORD:?TURNBASE_REDIS_PASSWORD is required}
+      # Less than Prometheus waits (10 s). Otherwise a Redis that hangs takes its exporter along, and
+      # the alert says that a monitor is down instead of Redis.
+      REDIS_EXPORTER_CONNECTION_TIMEOUT: 5s
 
   # observability.md §2's scrape config and §6's alert rules (IMP-M0-10).
   prometheus:

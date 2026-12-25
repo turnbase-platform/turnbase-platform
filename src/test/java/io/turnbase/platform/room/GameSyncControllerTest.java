@@ -23,6 +23,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -151,6 +152,28 @@ class GameSyncControllerTest {
 
     Map<String, Object> payload = child(sent("/queue/errors"), "payload");
     assertThat(payload).containsEntry("code", "RESYNC_FAILED");
+  }
+
+  @Test
+  void aSyncDuringAnOutageIsAnsweredToo() {
+    member("PLAYER", teamId);
+    when(sync.sync(eq(sessionId), any())).thenThrow(new QueryTimeoutException("Redis is away"));
+
+    controller.handle(sessionId, envelope, principal);
+
+    assertThat(child(sent("/queue/errors"), "payload")).containsEntry("code", "RESYNC_FAILED");
+  }
+
+  @Test
+  void aSyncIsAnsweredWhenPostgresCannotSayWhoAsks() {
+    when(principal.userId()).thenReturn(userId);
+    when(outbox.actingParticipant(sessionId, userId))
+        .thenThrow(new QueryTimeoutException("PostgreSQL is away"));
+
+    controller.handle(sessionId, envelope, principal);
+
+    assertThat(child(sent("/queue/errors"), "payload")).containsEntry("code", "RESYNC_FAILED");
+    verify(sync, never()).sync(any(), any());
   }
 
   @Test

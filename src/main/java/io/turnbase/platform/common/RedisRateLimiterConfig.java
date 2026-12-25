@@ -8,6 +8,7 @@ import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
 import io.lettuce.core.SslOptions;
 import java.time.Duration;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.data.redis.autoconfigure.DataRedisConnectionDetails;
 import org.springframework.boot.ssl.SslBundle;
 import org.springframework.context.annotation.Bean;
@@ -32,7 +33,9 @@ class RedisRateLimiterConfig {
   private static final Duration MAX_KEY_TTL = Duration.ofHours(2);
 
   @Bean(destroyMethod = "shutdown")
-  RedisClient rateLimitRedisClient(DataRedisConnectionDetails connectionDetails) {
+  RedisClient rateLimitRedisClient(
+      DataRedisConnectionDetails connectionDetails,
+      @Value("${spring.data.redis.timeout}") Duration timeout) {
     DataRedisConnectionDetails.Standalone standalone = connectionDetails.getStandalone();
     if (standalone == null) {
       throw new IllegalStateException(
@@ -52,7 +55,8 @@ class RedisRateLimiterConfig {
     }
     // Present when spring.data.redis.ssl.enabled is on or spring.data.redis.ssl.bundle is set.
     SslBundle sslBundle = connectionDetails.getSslBundle();
-    RedisClient client = RedisClient.create(uri.withSsl(sslBundle != null).build());
+    RedisClient client =
+        RedisClient.create(uri.withSsl(sslBundle != null).withTimeout(timeout).build());
     if (sslBundle != null) {
       client.setOptions(ClientOptions.builder().sslOptions(sslOptions(sslBundle)).build());
     }
@@ -77,10 +81,13 @@ class RedisRateLimiterConfig {
   }
 
   @Bean
-  ProxyManager<byte[]> rateLimitProxyManager(RedisClient rateLimitRedisClient) {
+  ProxyManager<byte[]> rateLimitProxyManager(
+      RedisClient rateLimitRedisClient, @Value("${spring.data.redis.timeout}") Duration timeout) {
     return Bucket4jLettuce.casBasedBuilder(rateLimitRedisClient)
         .expirationAfterWrite(
             ExpirationAfterWriteStrategy.basedOnTimeForRefillingBucketUpToMax(MAX_KEY_TTL))
+        // Without it the caller waits for as long as Redis is away.
+        .requestTimeout(timeout)
         .build();
   }
 }

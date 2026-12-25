@@ -1,6 +1,7 @@
 # PostgresDown
 
 The exporter cannot open a connection to PostgreSQL. Either the server is down, or it refuses the monitoring role.
+The alert also fires when the server hangs: the exporter then hangs too, and the platform waits for connections in vain.
 
 ## What players notice
 

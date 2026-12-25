@@ -2,6 +2,7 @@ package io.turnbase.platform.game;
 
 import io.grpc.ManagedChannel;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
+import io.grpc.netty.shaded.io.netty.channel.ChannelOption;
 import io.grpc.netty.shaded.io.netty.channel.EventLoopGroup;
 import io.grpc.netty.shaded.io.netty.channel.nio.NioEventLoopGroup;
 import io.grpc.netty.shaded.io.netty.channel.socket.nio.NioSocketChannel;
@@ -32,6 +33,13 @@ class GameHostChannels {
 
   /** The protocol doc's deliberate ceiling (≈16–32 MB); matches the Game Host's own default. */
   static final int MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
+
+  /**
+   * How long a connection may take. A host that is gone leaves an address nothing answers at, and
+   * the default of 30 s would keep its players waiting for that long. This limits the connection
+   * only; a game that thinks for long is limited by the dispatch deadline.
+   */
+  static final int CONNECT_TIMEOUT_MILLIS = 2_000;
 
   /** Event-loop threads shared by every channel. */
   static final int EVENT_LOOP_THREADS = 2;
@@ -84,6 +92,7 @@ class GameHostChannels {
             NettyChannelBuilder.forTarget(a)
                 .channelType(NioSocketChannel.class)
                 .eventLoopGroup(eventLoop)
+                .withOption(ChannelOption.CONNECT_TIMEOUT_MILLIS, CONNECT_TIMEOUT_MILLIS)
                 .executor(callExecutor)
                 .usePlaintext()
                 .maxInboundMessageSize(MAX_MESSAGE_BYTES)

@@ -1,14 +1,20 @@
 package io.turnbase.platform.room;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import io.turnbase.platform.PostgresIntegrationTest;
 import io.turnbase.platform.SharedApplication;
 import io.turnbase.platform.UsesSharedApplication;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -283,6 +289,43 @@ class RoomControllerIT extends PostgresIntegrationTest {
   }
 
   @Test
+  void requestsSentTogetherLeaveThePlayerInExactlyOneRoom() throws Exception {
+    Registered player = registerUser();
+    Registered other = registerUser();
+    UUID gameId = seedTwoPlayerGame(true, true);
+    UUID othersRoom = createPublicRoom(other, gameId);
+    String create = "{\"gameId\":\"%s\",\"visibility\":\"PUBLIC\"}".formatted(gameId);
+
+    try (ExecutorService pool = Executors.newFixedThreadPool(6)) {
+      for (int round = 0; round < 5; round++) {
+        List<Future<ResponseEntity<String>>> answers = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+          answers.add(pool.submit(() -> postWithCookie("/api/rooms", player.cookie(), create)));
+        }
+        answers.add(
+            pool.submit(
+                () ->
+                    postWithCookie(
+                        "/api/rooms/" + othersRoom + "/participants",
+                        player.cookie(),
+                        "{\"role\":\"PLAYER\"}")));
+        for (Future<ResponseEntity<String>> answer : answers) {
+          assertThat(answer.get().getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        }
+        assertThat(
+                jdbcClient
+                    .sql(
+                        "select count(*) from room_participant"
+                            + " where user_id = :user and left_at is null")
+                    .param("user", player.userId())
+                    .query(Long.class)
+                    .single())
+            .isEqualTo(1);
+      }
+    }
+  }
+
+  @Test
   void joiningANewRoomReleasesTheCallersPreviousRoom() throws Exception {
     Registered host = registerUser();
     UUID gameId = seedTwoPlayerGame(true, true);
@@ -552,10 +595,15 @@ class RoomControllerIT extends PostgresIntegrationTest {
     UUID implicitRoom = createPublicRoom(host2, gameId);
     postWithCookie(
         "/api/rooms/" + implicitRoom + "/participants", guest2.cookie(), "{\"role\":\"PLAYER\"}");
+    setConnectionCount(implicitRoom, guest2.userId(), 1);
     createPublicRoom(host2, gameId);
 
+    // The deadline sweep may win the announcement from the request, and transfers right after it.
+    await()
+        .atMost(Duration.ofSeconds(5))
+        .untilAsserted(
+            () -> assertThat(roomRow(implicitRoom).get("host_user_id")).isEqualTo(guest2.userId()));
     assertThat(roomRow(implicitRoom).get("state")).isEqualTo("LOBBY");
-    assertThat(roomRow(implicitRoom).get("host_user_id")).isEqualTo(guest2.userId());
   }
 
   private void setConnectionCount(UUID roomId, UUID userId, int count) {

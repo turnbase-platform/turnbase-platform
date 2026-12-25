@@ -3,6 +3,7 @@ package io.turnbase.platform.room;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import io.turnbase.platform.common.JobsProperties;
+import io.turnbase.platform.common.Outages;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -10,7 +11,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -143,8 +143,7 @@ class ReconciliationJob {
   }
 
   private static String abortReason(RuntimeException e) {
-    String className = e.getClass().getName().toLowerCase(Locale.ROOT);
-    return className.contains("redis") ? "redis_unavailable" : "database_unavailable";
+    return Outages.concernsRedis(e) ? "redis_unavailable" : "database_unavailable";
   }
 
   // ---------------------------------------------------------------------

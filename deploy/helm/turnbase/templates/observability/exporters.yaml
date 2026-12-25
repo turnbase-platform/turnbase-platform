@@ -170,6 +170,10 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            # Less than Prometheus waits (10 s). Otherwise a Redis that hangs takes its exporter along, and
+            # the alert says that a monitor is down instead of Redis.
+            - name: REDIS_EXPORTER_CONNECTION_TIMEOUT
+              value: 5s
             # The Game Host's Secret, because it holds the password in both forms of Redis.
             - name: REDIS_PASSWORD
               valueFrom:

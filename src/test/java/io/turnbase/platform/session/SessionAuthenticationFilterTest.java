@@ -2,6 +2,8 @@ package io.turnbase.platform.session;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.turnbase.platform.common.AuthenticatedUser;
@@ -17,8 +19,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.web.servlet.HandlerExceptionResolver;
+import org.springframework.web.servlet.ModelAndView;
 
 /**
  * {@code IMP-M1-06}: the filter resolves a principal (or records why it could not) but never itself
@@ -32,13 +38,18 @@ class SessionAuthenticationFilterTest {
   private final SessionService sessionService = mock(SessionService.class);
   private final SessionCookies plainCookies =
       new SessionCookies(new PlatformOriginProperties("http://turnbase.localhost:8080"));
+
+  @SuppressWarnings("unchecked")
+  private final ObjectProvider<HandlerExceptionResolver> resolver = mock(ObjectProvider.class);
+
   private final SessionAuthenticationFilter filter =
-      new SessionAuthenticationFilter(sessionService, plainCookies);
+      new SessionAuthenticationFilter(sessionService, plainCookies, resolver);
 
   @Test
   void underTlsOnlyTheHostPrefixedCookieIsRead() throws Exception {
     SessionCookies tls = new SessionCookies(new PlatformOriginProperties("https://turnbase.io"));
-    SessionAuthenticationFilter tlsFilter = new SessionAuthenticationFilter(sessionService, tls);
+    SessionAuthenticationFilter tlsFilter =
+        new SessionAuthenticationFilter(sessionService, tls, resolver);
     MockHttpServletRequest plainName = requestWithCookie("tok");
     MockHttpServletRequest hostName = new MockHttpServletRequest();
     hostName.setCookies(new Cookie("__Host-turnbase_session", "tok"));
@@ -56,6 +67,23 @@ class SessionAuthenticationFilterTest {
             chain.seenRequest.getAttribute(
                 SessionAuthenticationFilter.AUTH_FAILURE_REASON_ATTRIBUTE))
         .isEqualTo("invalid");
+  }
+
+  @Test
+  void aStoreThatIsAwayIsAnsweredByTheCommonHandlerAndTheRequestStops() throws Exception {
+    HandlerExceptionResolver common = mock(HandlerExceptionResolver.class);
+    when(resolver.getObject()).thenReturn(common);
+    RuntimeException away = new CannotCreateTransactionException("no connection");
+    when(sessionService.resolve("tok")).thenThrow(away);
+    MockHttpServletRequest request = requestWithCookie("tok");
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    when(common.resolveException(request, response, null, away)).thenReturn(new ModelAndView());
+    FilterChain chain = mock(FilterChain.class);
+
+    filter.doFilter(request, response, chain);
+
+    verify(common).resolveException(request, response, null, away);
+    verifyNoInteractions(chain);
   }
 
   @Test

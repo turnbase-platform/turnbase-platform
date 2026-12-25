@@ -51,7 +51,6 @@ class ConfigurationDefaultsTest {
           assertThat(room.spectatorCapacity()).isEqualTo(8);
           assertThat(room.lease().ttl()).isEqualTo(Duration.ofSeconds(10));
           assertThat(room.lease().renewInterval()).isEqualTo(Duration.ofSeconds(3));
-          assertThat(room.lease().selfEvictAfter()).isEqualTo(Duration.ofSeconds(6));
 
           JobsProperties jobs = context.getBean(JobsProperties.class);
           assertThat(jobs.deadlineSweep().interval()).isEqualTo(Duration.ofSeconds(5));

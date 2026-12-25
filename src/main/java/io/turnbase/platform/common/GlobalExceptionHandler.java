@@ -140,6 +140,21 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
   @ExceptionHandler(Exception.class)
   public ResponseEntity<ProblemDetail> handleUnexpected(Exception ex, HttpServletRequest request) {
+    if (Outages.isOutage(ex)) {
+      // No stack trace: every request says the same for as long as the outage lasts.
+      log.warn(
+          "Datastore away processing {} {}: {}",
+          request.getMethod(),
+          request.getRequestURI(),
+          ex.toString());
+      return ResponseEntity.status(ProblemType.SERVICE_UNAVAILABLE.status())
+          .header(HttpHeaders.RETRY_AFTER, "5")
+          .body(
+              problemDetail(
+                  ProblemType.SERVICE_UNAVAILABLE,
+                  "The service is temporarily unavailable. Please try again shortly.",
+                  request.getRequestURI()));
+    }
     log.error(
         "Unhandled exception processing {} {}", request.getMethod(), request.getRequestURI(), ex);
     ProblemDetail body =

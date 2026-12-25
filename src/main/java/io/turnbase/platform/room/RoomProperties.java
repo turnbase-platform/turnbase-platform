@@ -4,10 +4,8 @@ import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * local-environment.md §7.1. The three {@code lease} values are a set, not three independent knobs
- * — {@code renewInterval ≪ ttl} and {@code selfEvictAfter < ttl} with a guard band must hold
- * together (room-lifecycle.md OQ-001); changing one without the others is how ownership-fencing
- * breaks.
+ * local-environment.md §7.1. The two {@code lease} values are a pair: {@code renewInterval ≪ ttl}
+ * must hold, so that one missed renewal does not cost the instance its rooms.
  */
 @ConfigurationProperties(prefix = "turnbase.room")
 public record RoomProperties(
@@ -17,5 +15,5 @@ public record RoomProperties(
     int spectatorCapacity,
     Lease lease) {
 
-  public record Lease(Duration ttl, Duration renewInterval, Duration selfEvictAfter) {}
+  public record Lease(Duration ttl, Duration renewInterval) {}
 }

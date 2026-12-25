@@ -6,6 +6,12 @@
 # before the stack will run (secrets-and-configuration.md §1's posture for the OAuth secret).
 route:
   receiver: "default"
+# While PostgreSQL or Redis is away, what follows from it is not told as well (FR-ALERT-010).
+inhibit_rules:
+  - source_matchers: ['alertname=~"PostgresDown|RedisDown"']
+    target_matchers: ['alertname=~"DbPoolSaturated|GameStartsFailing|HighErrorRate|HighLatencyP95"']
+  - source_matchers: ['alertname="PostgresDown"']
+    target_matchers: ['alertname="ServiceDown"', 'job="postgres-exporter"']
 receivers:
   - name: "default"
     webhook_configs:

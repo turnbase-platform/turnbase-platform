@@ -86,11 +86,19 @@ class GameActionController {
     }
     // One code for "no such active session" and "not in it": which sessions exist is not the
     // caller's to learn.
-    RoomRecords.ActingParticipant actor =
-        participants
-            .viewOf(sessionId, repository::sessionRoomView)
-            .flatMap(view -> view.actingParticipant(user.userId()))
-            .orElse(null);
+    RoomRecords.ActingParticipant actor;
+    try {
+      actor =
+          participants
+              .viewOf(sessionId, repository::sessionRoomView)
+              .flatMap(view -> view.actingParticipant(user.userId()))
+              .orElse(null);
+    } catch (RuntimeException e) {
+      // PostgreSQL is away and the roster is not cached, for instance.
+      log.warn("sessionId={} action from {} failed: {}", sessionId, user.userId(), e.toString());
+      error(principal, sessionId, envelope.correlationId(), "ACTION_REJECTED", null, "UNAVAILABLE");
+      return;
+    }
     if (actor == null) {
       error(principal, sessionId, envelope, "NOT_MEMBER", "You are not a player of this session.");
       return;
@@ -135,7 +143,15 @@ class GameActionController {
       UUID sessionId,
       @Nullable String correlationId,
       ActionInput action) {
-    GameInputService.Result result = inputs.submitAction(sessionId, action);
+    GameInputService.Result result;
+    try {
+      result = inputs.submitAction(sessionId, action);
+    } catch (RuntimeException e) {
+      // Redis is away, for instance. The player must learn that the move did not go through.
+      log.warn("sessionId={} action from {} failed: {}", sessionId, userId, e.toString());
+      error(principal, sessionId, correlationId, "ACTION_REJECTED", null, "UNAVAILABLE");
+      return;
+    }
     if (result.outcome() != GameInputService.Outcome.DELIVERED) {
       log.warn("sessionId={} action from {} ended {}", sessionId, userId, result.outcome());
       String kind = result.failureKind() == null ? "UNAVAILABLE" : result.failureKind();

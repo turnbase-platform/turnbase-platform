@@ -67,9 +67,17 @@ class GameSyncController {
       error(principal, sessionId, envelope, "UNKNOWN_COMMAND");
       return;
     }
-    RoomRecords.ActingParticipant actor =
-        outbox.actingParticipant(sessionId, user.userId()).orElse(null);
-    UUID roomId = actor == null ? null : outbox.inProgressRoomOf(sessionId).orElse(null);
+    RoomRecords.ActingParticipant actor;
+    UUID roomId;
+    try {
+      actor = outbox.actingParticipant(sessionId, user.userId()).orElse(null);
+      roomId = actor == null ? null : outbox.inProgressRoomOf(sessionId).orElse(null);
+    } catch (RuntimeException e) {
+      // PostgreSQL is away, for instance. Silence would leave the player waiting.
+      log.warn("sessionId={} sync for {} failed: {}", sessionId, user.userId(), e.toString());
+      error(principal, sessionId, envelope, "RESYNC_FAILED");
+      return;
+    }
     if (actor == null || roomId == null) {
       error(principal, sessionId, envelope, "NOT_MEMBER");
       return;
@@ -98,15 +106,22 @@ class GameSyncController {
       RoomCommandEnvelope envelope,
       @Nullable PlayerRef player) {
     GameSyncService.Snapshot snapshot;
+    Map<String, Object> init;
     try {
       snapshot = sync.sync(sessionId, player);
+      init = init(sessionId, roomId, player != null, userId);
     } catch (GameSyncService.ResyncFailedException e) {
       log.warn("sessionId={} sync for {} failed: {}", sessionId, userId, e.getMessage());
       error(principal, sessionId, envelope, "RESYNC_FAILED");
       return;
+    } catch (RuntimeException e) {
+      // A datastore is away, for instance. Silence would leave the player waiting.
+      log.warn("sessionId={} sync for {} failed: {}", sessionId, userId, e.toString());
+      error(principal, sessionId, envelope, "RESYNC_FAILED");
+      return;
     }
     Map<String, Object> payload = new LinkedHashMap<>();
-    payload.put("init", init(sessionId, roomId, player != null, userId));
+    payload.put("init", init);
     payload.put("view", snapshot.view());
     payload.put("log", snapshot.log());
     Map<String, Object> message = new LinkedHashMap<>();

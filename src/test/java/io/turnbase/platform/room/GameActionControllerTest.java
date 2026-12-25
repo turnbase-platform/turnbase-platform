@@ -20,6 +20,8 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -139,6 +141,34 @@ class GameActionControllerTest {
     ArgumentCaptor<Object> sent = ArgumentCaptor.forClass(Object.class);
     verify(messaging).convertAndSendToUser(any(), eq("/queue/errors"), sent.capture());
     assertThat(sent.getValue().toString()).contains("ACTION_REJECTED", "kind=UNAVAILABLE");
+  }
+
+  @Test
+  void anActionThatFailsBecauseRedisIsAwayIsRefusedAsUnavailable() throws Exception {
+    when(principal.userId()).thenReturn(userId);
+    stubActor("PLAYER", teamId, "bob");
+    when(inputs.submitAction(eq(sessionId), any()))
+        .thenThrow(new RedisConnectionFailureException("refused"));
+
+    controller.handle(sessionId, action("{}"), principal);
+
+    ArgumentCaptor<Object> sent = ArgumentCaptor.forClass(Object.class);
+    verify(messaging).convertAndSendToUser(any(), eq("/queue/errors"), sent.capture());
+    assertThat(sent.getValue().toString()).contains("ACTION_REJECTED", "kind=UNAVAILABLE");
+  }
+
+  @Test
+  void anActionIsRefusedAsUnavailableWhenPostgresCannotSayWhoActs() throws Exception {
+    when(principal.userId()).thenReturn(userId);
+    when(repository.sessionRoomView(sessionId))
+        .thenThrow(new QueryTimeoutException("PostgreSQL is away"));
+
+    controller.handle(sessionId, action("{}"), principal);
+
+    ArgumentCaptor<Object> sent = ArgumentCaptor.forClass(Object.class);
+    verify(messaging).convertAndSendToUser(any(), eq("/queue/errors"), sent.capture());
+    assertThat(sent.getValue().toString()).contains("ACTION_REJECTED", "kind=UNAVAILABLE");
+    verify(inputs, never()).submitAction(any(), any());
   }
 
   @Test

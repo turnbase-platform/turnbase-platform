@@ -44,13 +44,14 @@ expect local "$out" \
 [ "$(grep -c '^kind: StatefulSet' <<<"$out")" = 3 ] || fail "local: expected three StatefulSets"
 # The rules reach Prometheus whole, it looks at every pod, and it can tell the Alertmanager.
 expect "alerts" "$out" 'alert: GameMadeForbiddenCall' 'alert: SandboxesNotWatched' "names: \\['tb-gamehost-pods'\\]" \
-  "names: \\['tb-platform-pods'\\]" "targets: \\['tb-alertmanager:9093'\\]" '/etc/prometheus/alert-rules.yml' '!webhook_configs'
+  "names: \\['tb-platform-pods'\\]" "targets: \\['tb-alertmanager:9093'\\]" '/etc/prometheus/alert-rules.yml' '!webhook_configs' \
+  'source_matchers: .*PostgresDown.RedisDown'
 
 # PostgreSQL and Redis are watched, by a role made for it, and Grafana has the dashboards Compose has.
 expect "alert timing" "$out" "evaluation_interval: 15s"
 expect "exporters" "$out" "targets: \\['tb-postgres-exporter:9187'\\]" "targets: \\['tb-redis-exporter:9121'\\]" \
   'CREATE ROLE turnbase_monitor' 'value: turnbase_monitor' 'shared_preload_libraries=pg_stat_statements' \
-  'pg_stat_statements.track_utility=off'
+  'pg_stat_statements.track_utility=off' 'REDIS_EXPORTER_CONNECTION_TIMEOUT'
 for dashboard in "$CHART"/files/dashboards/*.json; do
   grep -Fq "  $(basename "$dashboard"): |" <<<"$out" || fail "dashboards: $(basename "$dashboard") is missing"
 done

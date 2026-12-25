@@ -56,7 +56,8 @@ class ChatController {
       dispatch(roomId, command, userId);
     } catch (ChatCommandException e) {
       errors.send(principal, roomId, command.correlationId(), e.code(), e.message());
-    } catch (RoomUnavailableRetryException e) {
+    } catch (RuntimeException failure) {
+      RoomUnavailableRetryException e = RoomUnavailableRetryException.orRethrow(failure);
       errors.send(
           principal,
           roomId,

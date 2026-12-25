@@ -51,8 +51,7 @@ class RoomOwnershipSchedulingConfigTest {
                 Duration.ofSeconds(20),
                 Duration.ofMinutes(30),
                 8,
-                new RoomProperties.Lease(
-                    Duration.ofSeconds(10), Duration.ofMillis(50), Duration.ofSeconds(6))));
+                new RoomProperties.Lease(Duration.ofSeconds(10), Duration.ofMillis(50))));
     config.start();
     try {
       assertThat(recheckEntered.await(5, TimeUnit.SECONDS)).isTrue();

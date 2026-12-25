@@ -4,7 +4,7 @@ The exporter cannot reach Redis, which holds the state of the running games and 
 
 ## What players notice
 
-No move can be made and no game can start. The state is written to disk every second, so games continue afterwards; the last moves may
+No move can be made and no game can start; the page says that the server is not reachable. The state is written to disk every second, so games continue afterwards; the last moves may
 have to be made again.
 
 ## Check
@@ -16,10 +16,10 @@ have to be made again.
 ## Fix
 
 1. Start it: `docker compose up -d redis`.
-2. **With Compose, then restart the platform:** `docker compose restart platform`. Without Redis for more than 10 seconds it gives up every
-   room for safety, and it takes no room again until it is restarted. Kubernetes does this by itself. With Compose the alert clears, but no
-   room can be joined and `docker compose ps` shows the platform as unhealthy.
-3. Check the Game Host: `docker compose up -d gamehost`. It does nothing if the Game Host is already running.
+2. Then wait. After more than 10 seconds without Redis the platform gives up every room for safety, ends its own process once Redis is back,
+   and is started again. Players are back in their games after about half a minute.
+3. Still nobody can join a room after two minutes? `docker compose ps` shows whether the platform came back, and `docker compose up -d` starts
+   whatever did not.
 
 Never answer a full Redis with an eviction
 policy or `FLUSHALL`: both destroy running games. Give it more memory instead. If its data was lost, the reconciliation job closes what cannot
