@@ -14,8 +14,8 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 
 /**
- * Proves the bucket assertion (local-environment.md §5) against a real MinIO — conventions.md §3:
- * Testcontainers, never a hand-started stack.
+ * Proves the bucket assertion (local-environment.md §5) against a real object store —
+ * conventions.md §3: Testcontainers, never a hand-started stack.
  *
  * <p>Requirements protected: {@code game-development-experience.md} FR-UPLOAD-001.
  */
@@ -23,11 +23,11 @@ class ArtifactBucketReadinessCheckIT extends PostgresIntegrationTest {
 
   private S3Client client() {
     return S3Client.builder()
-        .endpointOverride(URI.create(MINIO.getS3URL()))
+        .endpointOverride(URI.create(OBJECT_STORE.getS3URL()))
         .region(Region.US_EAST_1)
         .credentialsProvider(
             StaticCredentialsProvider.create(
-                AwsBasicCredentials.create(MINIO.getUserName(), MINIO.getPassword())))
+                AwsBasicCredentials.create(OBJECT_STORE.getUserName(), OBJECT_STORE.getPassword())))
         .forcePathStyle(true)
         .build();
   }
@@ -40,12 +40,12 @@ class ArtifactBucketReadinessCheckIT extends PostgresIntegrationTest {
           new ArtifactBucketReadinessCheck(
               client,
               new ArtifactStoreProperties(
-                  MINIO.getS3URL(),
-                  MINIO.getS3URL(),
+                  OBJECT_STORE.getS3URL(),
+                  OBJECT_STORE.getS3URL(),
                   "turnbase-bundles-present",
                   "us-east-1",
-                  MINIO.getUserName(),
-                  MINIO.getPassword()));
+                  OBJECT_STORE.getUserName(),
+                  OBJECT_STORE.getPassword()));
 
       assertThatCode(() -> check.run(new DefaultApplicationArguments())).doesNotThrowAnyException();
     }
@@ -58,12 +58,12 @@ class ArtifactBucketReadinessCheckIT extends PostgresIntegrationTest {
           new ArtifactBucketReadinessCheck(
               client,
               new ArtifactStoreProperties(
-                  MINIO.getS3URL(),
-                  MINIO.getS3URL(),
+                  OBJECT_STORE.getS3URL(),
+                  OBJECT_STORE.getS3URL(),
                   "does-not-exist",
                   "us-east-1",
-                  MINIO.getUserName(),
-                  MINIO.getPassword()));
+                  OBJECT_STORE.getUserName(),
+                  OBJECT_STORE.getPassword()));
 
       assertThatThrownBy(() -> check.run(new DefaultApplicationArguments()))
           .isInstanceOf(IllegalStateException.class)

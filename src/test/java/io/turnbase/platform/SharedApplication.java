@@ -140,14 +140,14 @@ public final class SharedApplication {
   }
 
   private static void emptyBucket() {
-    var minio = PostgresIntegrationTest.MINIO;
+    var store = PostgresIntegrationTest.OBJECT_STORE;
     try (S3Client client =
         S3Client.builder()
-            .endpointOverride(URI.create(minio.getS3URL()))
+            .endpointOverride(URI.create(store.getS3URL()))
             .region(Region.US_EAST_1)
             .credentialsProvider(
                 StaticCredentialsProvider.create(
-                    AwsBasicCredentials.create(minio.getUserName(), minio.getPassword())))
+                    AwsBasicCredentials.create(store.getUserName(), store.getPassword())))
             .forcePathStyle(true)
             .build()) {
       String bucket = PostgresIntegrationTest.ARTIFACT_BUCKET;

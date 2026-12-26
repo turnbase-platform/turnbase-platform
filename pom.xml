@@ -48,9 +48,8 @@
     <assertj.version>3.27.7</assertj.version>
     <!--
       Artifact store client (IMP-M0-07). file-uploads.md §1 runs the same pre-signed-URL code
-      path against MinIO locally as against AWS S3 in production — the AWS SDK v2 S3 client
-      talks to both by overriding the endpoint, so it is the client rather than a MinIO-specific
-      SDK that would need swapping out for production.
+      path against every S3-compatible store: the AWS SDK v2 S3 client reaches any of them by
+      an endpoint override, so the store can change without changing the client (ADR-0028).
     -->
     <!-- IMP-M11-02: independent of Spring; no change needed for Boot 4. -->
     <aws-sdk.version>2.54.13</aws-sdk.version>
@@ -291,8 +290,8 @@
     </dependency>
 
     <!--
-      IMP-M0-07: the artifact store client. MinIO locally, AWS S3 in production
-      (file-uploads.md §1) — the v2 S3 client talks to both via an endpoint override.
+      IMP-M0-07: the artifact store client, for any S3-compatible store by an endpoint override
+      (file-uploads.md §1, ADR-0028).
     -->
     <dependency>
       <groupId>software.amazon.awssdk</groupId>
@@ -430,11 +429,6 @@
     <dependency>
       <groupId>org.testcontainers</groupId>
       <artifactId>testcontainers-postgresql</artifactId>
-      <scope>test</scope>
-    </dependency>
-    <dependency>
-      <groupId>org.testcontainers</groupId>
-      <artifactId>testcontainers-minio</artifactId>
       <scope>test</scope>
     </dependency>
     <!--
@@ -664,7 +658,7 @@
   <profiles>
     <!--
       conventions.md §3: *IT runs under failsafe, only with -Pintegration, against
-      Testcontainers-backed Postgres/Redis/MinIO. Empty of tests today (no infrastructure
+      Testcontainers-backed Postgres/Redis/object store. Empty of tests today (no infrastructure
       dependency exists until IMP-M0-06/M0-09); present so the invocation is identical
       across the Java repositories and the exec file lands where the merge above expects it.
     -->
