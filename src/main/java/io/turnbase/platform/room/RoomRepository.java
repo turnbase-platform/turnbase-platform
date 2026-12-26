@@ -16,6 +16,7 @@ import io.turnbase.platform.room.RoomRecords.PlayerRoleChangedPayload;
 import io.turnbase.platform.room.RoomRecords.ReadinessChangedPayload;
 import io.turnbase.platform.room.RoomRecords.RoomForJoin;
 import io.turnbase.platform.room.RoomRecords.TeamTemplateInfo;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -81,23 +82,69 @@ class RoomRepository {
   // Create (room-rest-api.md §2)
   // ---------------------------------------------------------------------
 
+  /**
+   * One statement inserts the room, its teams and the creator's seat (IMP-M22-22): the connection
+   * and the creator's row are held for each round trip, whatever the statement costs.
+   */
   @Transactional
   CreatedRoom createRoom(UUID creatorId, CreateRoomRequest request, CreatableGame game) {
     UUID roomId = UUID.randomUUID();
-    // The CTE locks the creator's row until commit (IMP-M22-18). Without it two requests sent
-    // together each find no current room to release, the player ends up in both rooms, and every
-    // later create or join fails. NO KEY UPDATE does not block the foreign-key checks of others.
+    Map<String, Object> params = new HashMap<>();
+    List<String> teamRows = new ArrayList<>();
+    UUID firstTeamId = null;
+    List<TeamTemplateInfo> templates = reads.parseTeamTemplates(game.manifest());
+    for (int templateIndex = 0; templateIndex < templates.size(); templateIndex++) {
+      TeamTemplateInfo template = templates.get(templateIndex);
+      for (int teamIndex = 0; teamIndex < template.countMin(); teamIndex++) {
+        int row = teamRows.size();
+        UUID teamId = UUID.randomUUID();
+        if (firstTeamId == null) {
+          firstTeamId = teamId;
+        }
+        teamRows.add(
+            "(:teamId%d, :roomId, :templateIndex%d, :teamIndex%d, :configuredSize%d)"
+                .formatted(row, row, row, row));
+        params.put("teamId" + row, teamId);
+        params.put("templateIndex" + row, templateIndex);
+        params.put("teamIndex" + row, teamIndex);
+        params.put("configuredSize" + row, template.sizeMax());
+      }
+    }
+    String insertTeams =
+        teamRows.isEmpty()
+            ? ""
+            : """
+              new_teams as (
+                insert into room_team (team_id, room_id, template_index, team_index,
+                                       configured_size)
+                values %s),
+              """
+                .formatted(String.join(", ", teamRows));
+    // The creator CTE locks the creator's row until commit (IMP-M22-18). Without it two requests
+    // sent together each find no current room to release, the player ends up in both rooms, and
+    // every later create or join fails. NO KEY UPDATE does not block the foreign-key checks of
+    // others. The release below is a statement of its own because it must see what a request that
+    // held this lock before has committed.
+    //
+    // FR-TEAM-005: all teams are empty at t=0, so the deterministic assignment is the first
+    // declared template's first team — game-rooms.md FR-TEAM-012.
     jdbcClient
         .sql(
             """
-            insert into room (room_id, game_id, game_version, host_user_id, visibility, state,
-                               spectating_enabled, invite_code, version)
             with creator as materialized (
-              select user_id from app_user where user_id = :hostUserId for no key update)
-            select :roomId, :gameId, :gameVersion, user_id, :visibility, 'LOBBY',
-                   :spectatingEnabled, :inviteCode, 0
-              from creator
-            """)
+              select user_id from app_user where user_id = :hostUserId for no key update),
+            %s
+            new_room as (
+              insert into room (room_id, game_id, game_version, host_user_id, visibility, state,
+                                spectating_enabled, invite_code, version)
+              select :roomId, :gameId, :gameVersion, user_id, :visibility, 'LOBBY',
+                     :spectatingEnabled, :inviteCode, 0
+                from creator)
+            insert into room_participant (room_id, user_id, role, team_id, join_order)
+            values (:roomId, :hostUserId, 'PLAYER', :firstTeamId, 1)
+            """
+                .formatted(insertTeams))
+        .params(params)
         .param("roomId", roomId)
         .param("gameId", game.gameId())
         .param("gameVersion", game.version())
@@ -105,57 +152,7 @@ class RoomRepository {
         .param("visibility", request.visibility().name())
         .param("spectatingEnabled", request.spectatingRequested())
         .param("inviteCode", InviteCodeGenerator.generate())
-        .update();
-
-    List<TeamTemplateInfo> templates = reads.parseTeamTemplates(game.manifest());
-    UUID firstTeamId = null;
-    // One multi-row insert for every initial team (IMP-M18-03): a statement per team made the
-    // create path's statement count grow with the manifest's team count.
-    StringBuilder teamRows = new StringBuilder();
-    Map<String, Object> teamParams = new HashMap<>();
-    teamParams.put("roomId", roomId);
-    int row = 0;
-    for (int templateIndex = 0; templateIndex < templates.size(); templateIndex++) {
-      TeamTemplateInfo template = templates.get(templateIndex);
-      for (int teamIndex = 0; teamIndex < template.countMin(); teamIndex++) {
-        UUID teamId = UUID.randomUUID();
-        if (firstTeamId == null) {
-          firstTeamId = teamId;
-        }
-        if (row > 0) {
-          teamRows.append(", ");
-        }
-        teamRows.append(
-            "(:teamId%d, :roomId, :templateIndex%d, :teamIndex%d, :configuredSize%d)"
-                .formatted(row, row, row, row));
-        teamParams.put("teamId" + row, teamId);
-        teamParams.put("templateIndex" + row, templateIndex);
-        teamParams.put("teamIndex" + row, teamIndex);
-        teamParams.put("configuredSize" + row, template.sizeMax());
-        row++;
-      }
-    }
-    if (row > 0) {
-      jdbcClient
-          .sql(
-              "insert into room_team (team_id, room_id, template_index, team_index,"
-                  + " configured_size) values "
-                  + teamRows)
-          .params(teamParams)
-          .update();
-    }
-
-    // FR-TEAM-005: all teams are empty at t=0, so the deterministic assignment is the first
-    // declared template's first team — game-rooms.md FR-TEAM-012.
-    jdbcClient
-        .sql(
-            """
-            insert into room_participant (room_id, user_id, role, team_id, join_order)
-            values (:roomId, :userId, 'PLAYER', :teamId, 1)
-            """)
-        .param("roomId", roomId)
-        .param("userId", creatorId)
-        .param("teamId", firstTeamId)
+        .param("firstTeamId", firstTeamId)
         .update();
 
     return new CreatedRoom(roomId, releaseCallersCurrentRoom(creatorId, roomId));
@@ -172,10 +169,18 @@ class RoomRepository {
       ParticipantRole role,
       @Nullable String inviteCode,
       int spectatorCapacity) {
-    JoinPlan plan = planJoin(userId, roomId, role, inviteCode, spectatorCapacity, true);
-    if (plan.alreadyParticipant()) {
-      return new JoinOutcome(
-          roomId, releaseCallersCurrentRoom(userId, roomId), Optional.empty(), Optional.empty());
+    if (!lockForJoin(userId, roomId)) {
+      throw new NotFoundException("No such room.");
+    }
+    JoinPlan plan = planJoin(userId, roomId, role, inviteCode, spectatorCapacity);
+    // A seat is only ever taken under the lock on the caller's row, and an invitation is only
+    // written under the lock on the room's, so what the plan read about both still holds.
+    Optional<ReleasedRoomResponse> released =
+        plan.room().callerIsInAnotherRoom()
+            ? releaseCallersCurrentRoom(userId, roomId)
+            : Optional.empty();
+    if (plan.room().callerIsParticipant()) {
+      return new JoinOutcome(roomId, released, Optional.empty(), Optional.empty());
     }
     UUID teamId = plan.teamId();
     // data-model.md §2 / room-rest-api.md §5 step 6 (IMP-GATE-50): room_participant keeps one row
@@ -184,7 +189,7 @@ class RoomRepository {
     // all once step 2 above has already ruled out a live row) already owns this key. Reusing it
     // rather than plain-inserting is what makes that ordinary case not a primary-key violation.
     // The next join_order is computed inside the insert and returned (IMP-M18-03): the room row is
-    // locked by planJoin, so the max cannot move between the read and the write, exactly as when
+    // locked by lockForJoin, so the max cannot move between the read and the write, exactly as when
     // it was a separate statement.
     long nextJoinOrder =
         jdbcClient
@@ -213,14 +218,16 @@ class RoomRepository {
             .query(Long.class)
             .single();
 
-    Optional<ReleasedRoomResponse> released = releaseCallersCurrentRoom(userId, roomId);
     PlayerJoinedPayload joined =
-        new PlayerJoinedPayload(userId, plan.callerUsername(), role.name(), teamId, nextJoinOrder);
+        new PlayerJoinedPayload(
+            userId, plan.room().callerUsername(), role.name(), teamId, nextJoinOrder);
     // room-rest-api.md §5 step 7 (room-invitation-rest-api.md §4): a successful join resolves the
     // caller's pending invitation to this room, if any; a failed join (thrown above) never reaches
     // here, so a rejected join leaves the invitation pending for a retry.
     Optional<RoomInvitationRepository.ResolvedInvitation> acceptedInvitation =
-        invitationRepository.resolveOnAcceptedJoin(roomId, userId);
+        plan.room().callerIsInvited()
+            ? invitationRepository.resolveOnAcceptedJoin(roomId, userId)
+            : Optional.empty();
     return new JoinOutcome(roomId, released, Optional.of(joined), acceptedInvitation);
   }
 
@@ -236,7 +243,33 @@ class RoomRepository {
       ParticipantRole role,
       @Nullable String inviteCode,
       int spectatorCapacity) {
-    planJoin(userId, roomId, role, inviteCode, spectatorCapacity, false);
+    planJoin(userId, roomId, role, inviteCode, spectatorCapacity);
+  }
+
+  /**
+   * Locks the caller's row, for the reason given in {@link #createRoom}, then the room's. {@code
+   * false} means there is no such room.
+   *
+   * <p>Only these two. The game's version row is shared by every room of that game, and locking it
+   * here made all its joins wait for each other's commit. The facts are read by a statement of its
+   * own: after waiting for a lock PostgreSQL re-reads only the locked row, so a subquery here could
+   * still see a seat that the join before this one has taken.
+   */
+  private boolean lockForJoin(UUID userId, UUID roomId) {
+    return jdbcClient
+        .sql(
+            """
+            with caller as materialized (
+              select user_id from app_user where user_id = :userId for no key update)
+            select r.room_id from room r
+             where r.room_id = :roomId and exists (select 1 from caller)
+               for update of r
+            """)
+        .param("roomId", roomId)
+        .param("userId", userId)
+        .query(UUID.class)
+        .optional()
+        .isPresent();
   }
 
   private JoinPlan planJoin(
@@ -244,104 +277,89 @@ class RoomRepository {
       UUID roomId,
       ParticipantRole role,
       @Nullable String inviteCode,
-      int spectatorCapacity,
-      boolean lock) {
+      int spectatorCapacity) {
     RoomForJoin room =
         jdbcClient
             .sql(
-                // Locking, it takes the caller's row too, for the reason given in createRoom.
                 """
-                with caller as materialized (
-                  select username from app_user where user_id = :userId %s)
-                select r.room_id, r.visibility, r.state, r.spectating_enabled, r.host_user_id,
-                       r.invite_code, gv.supports_spectators, gv.supports_mid_game_join,
-                       (select username from caller) as caller_username
+                select r.visibility, r.state, r.spectating_enabled, r.host_user_id, r.invite_code,
+                       gv.supports_spectators, gv.supports_mid_game_join,
+                       (select username from app_user where user_id = :userId) as caller_username,
+                       exists (select 1 from room_participant
+                                where room_id = r.room_id and user_id = :userId
+                                  and left_at is null) as caller_is_participant,
+                       exists (select 1 from room_invitation
+                                where room_id = r.room_id
+                                  and invitee_user_id = :userId) as caller_is_invited,
+                       exists (select 1 from friendship
+                                where user_id_low = least(r.host_user_id, :userId)
+                                  and user_id_high = greatest(r.host_user_id, :userId)
+                              ) as caller_is_hosts_friend,
+                       exists (select 1 from room_participant
+                                where user_id = :userId and left_at is null
+                                  and room_id <> r.room_id) as caller_is_in_another_room,
+                       (%s) as available_team_id,
+                       (select count(*) from room_participant
+                         where room_id = r.room_id and role = 'SPECTATOR'
+                           and left_at is null) as spectator_count
                 from room r
                 join game_version gv on gv.game_id = r.game_id and gv.version = r.game_version
                 where r.room_id = :roomId
-                %s
                 """
-                    .formatted(lock ? "for no key update" : "", lock ? "for update" : ""))
+                    .formatted(AVAILABLE_TEAM_SELECT))
             .param("roomId", roomId)
             .param("userId", userId)
             .query(RoomReadRepository::mapRoomForJoin)
             .optional()
+            .filter(found -> found.isReachableBy(userId, inviteCode))
             .orElseThrow(() -> new NotFoundException("No such room."));
 
-    boolean currentParticipant = isCurrentParticipant(roomId, userId);
-    boolean visibleToCaller =
-        reads.isVisible(room.visibility(), room.hostUserId(), userId)
-            || currentParticipant
-            || hasPendingInvitation(roomId, userId)
-            || (inviteCode != null && inviteCode.equals(room.inviteCode()));
-    if (!visibleToCaller) {
-      throw new NotFoundException("No such room.");
+    if (room.callerIsParticipant()) {
+      return new JoinPlan(room, null);
     }
-
-    if (currentParticipant) {
-      return new JoinPlan(true, null, room.callerUsername());
-    }
-
     if ("CLOSED".equals(room.state())) {
       throw new NotFoundException("No such room.");
     }
-    if (role == ParticipantRole.PLAYER
-        && "IN_PROGRESS".equals(room.state())
-        && !room.supportsMidGameJoin()) {
-      throw new BusinessRuleException("This game does not support joining once it has started.");
-    }
-
-    UUID teamId = null;
     if (role == ParticipantRole.PLAYER) {
-      Optional<UUID> availableTeam = findAvailableTeam(roomId);
-      if (availableTeam.isEmpty()) {
+      if ("IN_PROGRESS".equals(room.state()) && !room.supportsMidGameJoin()) {
+        throw new BusinessRuleException("This game does not support joining once it has started.");
+      }
+      if (room.availableTeamId() == null) {
         throw new BusinessRuleException("This room is full.");
       }
-      teamId = availableTeam.get();
-    } else {
-      if (!room.spectatingEnabled() || !room.supportsSpectators()) {
-        throw new BusinessRuleException("This room does not support spectating.");
-      }
-      long spectatorCount = countParticipants(roomId, "SPECTATOR");
-      if (spectatorCount >= spectatorCapacity) {
-        throw new BusinessRuleException("Spectator capacity has been reached.");
-      }
+      return new JoinPlan(room, room.availableTeamId());
     }
-    return new JoinPlan(false, teamId, room.callerUsername());
+    if (!room.spectatingEnabled() || !room.supportsSpectators()) {
+      throw new BusinessRuleException("This room does not support spectating.");
+    }
+    if (room.spectatorCount() >= spectatorCapacity) {
+      throw new BusinessRuleException("Spectator capacity has been reached.");
+    }
+    return new JoinPlan(room, null);
   }
+
+  /** The emptiest team with a free seat, first declared first (FR-TEAM-005). */
+  private static final String AVAILABLE_TEAM_SELECT =
+      """
+      select t.team_id
+      from room_team t
+      left join (
+        select team_id, count(*) as occupied
+        from room_participant
+        where room_id = :roomId and role = 'PLAYER' and left_at is null
+        group by team_id
+      ) rc on rc.team_id = t.team_id
+      where t.room_id = :roomId and coalesce(rc.occupied, 0) < t.configured_size
+      order by coalesce(rc.occupied, 0) asc, t.template_index asc, t.team_index asc
+      limit 1
+      """;
 
   private Optional<UUID> findAvailableTeam(UUID roomId) {
     return jdbcClient
-        .sql(
-            """
-            select t.team_id
-            from room_team t
-            left join (
-              select team_id, count(*) as occupied
-              from room_participant
-              where room_id = :roomId and role = 'PLAYER' and left_at is null
-              group by team_id
-            ) rc on rc.team_id = t.team_id
-            where t.room_id = :roomId and coalesce(rc.occupied, 0) < t.configured_size
-            order by coalesce(rc.occupied, 0) asc, t.template_index asc, t.team_index asc
-            limit 1
-            """)
+        .sql(AVAILABLE_TEAM_SELECT)
         .param("roomId", roomId)
         .query(UUID.class)
         .optional();
-  }
-
-  /** {@code room-rest-api.md} §3 {@code reachable()}: a pending {@code room_invitation}. */
-  private boolean hasPendingInvitation(UUID roomId, UUID userId) {
-    return Boolean.TRUE.equals(
-        jdbcClient
-            .sql(
-                "select exists(select 1 from room_invitation"
-                    + " where room_id = :roomId and invitee_user_id = :userId)")
-            .param("roomId", roomId)
-            .param("userId", userId)
-            .query(Boolean.class)
-            .single());
   }
 
   /** Room or spectator membership, current only ({@code left_at is null}) — role-agnostic. */
@@ -358,21 +376,6 @@ class RoomRepository {
     return Boolean.TRUE.equals(exists);
   }
 
-  /**
-   * {@code room-rest-api.md} §4 {@code viewerRole}: the caller's current role in the room ({@code
-   * left_at is null}); a grace-period reservation is an open {@code PLAYER} row, so it counts.
-   */
-  Optional<String> findViewerRole(UUID roomId, UUID userId) {
-    return jdbcClient
-        .sql(
-            "select role from room_participant where room_id = :roomId and user_id = :userId"
-                + " and left_at is null")
-        .param("roomId", roomId)
-        .param("userId", userId)
-        .query(String.class)
-        .optional();
-  }
-
   private long countParticipants(UUID roomId, String role) {
     Long count =
         jdbcClient
@@ -386,9 +389,19 @@ class RoomRepository {
     return count == null ? 0 : count;
   }
 
+  private boolean isInProgress(UUID roomId) {
+    return jdbcClient
+        .sql("select state from room where room_id = :roomId")
+        .param("roomId", roomId)
+        .query(String.class)
+        .optional()
+        .filter("IN_PROGRESS"::equals)
+        .isPresent();
+  }
+
   /**
-   * FR-JOIN-007, run at the end of create and join. The caller occupies at most one room at a time,
-   * so a released membership names a different room than {@code newRoomId} by construction. {@code
+   * FR-JOIN-007, run by create and join. The caller occupies at most one room at a time, so a
+   * released membership names a different room than {@code newRoomId} by construction. {@code
    * lost_announced_at} is left {@code null} unconditionally: this handler makes no attempt to
    * determine or claim ownership of the *old* room, so the departure is honestly recorded as owed
    * an announcement, for the deferred-tail sweep (`room-lifecycle.md` §5.1 duty 2) to discharge.
@@ -401,16 +414,6 @@ class RoomRepository {
    * no room-ownership fence, only the old room's own {@code active_session_id} ({@link
    * #insertPlayerLeftOutbox} is itself the conditional-on-session-existing guard).
    */
-  private boolean isInProgress(UUID roomId) {
-    return jdbcClient
-        .sql("select state from room where room_id = :roomId")
-        .param("roomId", roomId)
-        .query(String.class)
-        .optional()
-        .filter("IN_PROGRESS"::equals)
-        .isPresent();
-  }
-
   private Optional<ReleasedRoomResponse> releaseCallersCurrentRoom(UUID userId, UUID newRoomId) {
     record ActiveMembership(
         UUID roomId, @Nullable UUID graceReservationId, @Nullable UUID teamId, String role) {}

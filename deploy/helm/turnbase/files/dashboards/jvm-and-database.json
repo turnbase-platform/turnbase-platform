@@ -123,6 +123,40 @@
       "asDropdown": true,
       "includeVars": false,
       "keepTime": true
+    },
+    {
+      "id": 5,
+      "title": "CPU used, share of the container's CPUs (ADR-0026)",
+      "description": "Near 100% while connections are waiting: the platform needs another instance, not a larger pool or database.",
+      "type": "timeseries",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prom"
+          },
+          "expr": "process_cpu_usage",
+          "legendFormat": "{{application}} {{instance}}"
+        }
+      ]
     }
   ]
 }

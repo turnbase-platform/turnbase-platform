@@ -607,7 +607,7 @@ class RoomService {
    * socket for.
    */
   InviteCodeResult resolveInviteCode(String inviteCode, UUID viewerId) {
-    var row = reads.resolveInviteCode(inviteCode);
+    var row = reads.resolveInviteCode(inviteCode, viewerId);
     if (row.isEmpty()) {
       return new InviteCodeResult(
           new PageResponse<>(List.of(), new PaginationMetadata(1, 1, 0, 0)), null);
@@ -637,7 +637,7 @@ class RoomService {
   private RoomResponse fetchResponse(UUID roomId, UUID viewerId) {
     RoomRecords.RoomResourceRow row =
         reads
-            .findRoomResource(roomId)
+            .findRoomResource(roomId, viewerId)
             .orElseThrow(() -> new IllegalStateException("Room vanished within its own request"));
     return toResponse(row, viewerId);
   }
@@ -665,7 +665,7 @@ class RoomService {
         isHost ? row.inviteCode() : null,
         canJoin,
         canSpectate,
-        rooms.findViewerRole(row.roomId(), viewerId).orElse(null),
+        row.viewerRole(),
         row.version(),
         row.createdAt());
   }

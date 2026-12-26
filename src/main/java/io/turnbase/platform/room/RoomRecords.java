@@ -18,7 +18,8 @@ final class RoomRecords {
   /** {@link #createRoom}'s outcome: the new room and the one the creator implicitly left. */
   record CreatedRoom(UUID roomId, Optional<ReleasedRoomResponse> releasedRoom) {}
 
-  record JoinPlan(boolean alreadyParticipant, @Nullable UUID teamId, String callerUsername) {}
+  /** {@code room} is what the decision was made from; {@code teamId} is a joining player's team. */
+  record JoinPlan(RoomForJoin room, @Nullable UUID teamId) {}
 
   record ChatParticipantRow(
       String role, @Nullable UUID teamId, String username, boolean teamChatAvailable) {}
@@ -144,8 +145,8 @@ final class RoomRecords {
       boolean supportsSpectators,
       boolean supportsMidGameJoin) {}
 
+  /** Everything {@code room-rest-api.md} §5 needs to admit or refuse a join, read at once. */
   record RoomForJoin(
-      UUID roomId,
       String visibility,
       String state,
       boolean spectatingEnabled,
@@ -153,7 +154,24 @@ final class RoomRecords {
       String inviteCode,
       boolean supportsSpectators,
       boolean supportsMidGameJoin,
-      String callerUsername) {}
+      String callerUsername,
+      boolean callerIsParticipant,
+      boolean callerIsInvited,
+      boolean callerIsHostsFriend,
+      boolean callerIsInAnotherRoom,
+      @Nullable UUID availableTeamId,
+      long spectatorCount) {
+
+    /** {@code reachable()} of §3, or a valid invite code. */
+    boolean isReachableBy(UUID callerId, @Nullable String offeredCode) {
+      return callerIsParticipant
+          || callerIsInvited
+          || "PUBLIC".equals(visibility)
+          || ("FRIENDS_ONLY".equals(visibility)
+              && (callerIsHostsFriend || callerId.equals(hostUserId)))
+          || (offeredCode != null && offeredCode.equals(inviteCode));
+    }
+  }
 
   record RoomResourceRow(
       UUID roomId,
@@ -174,7 +192,8 @@ final class RoomRecords {
       boolean supportsMidGameJoin,
       long playerCount,
       long playerCapacity,
-      long spectatorCount) {}
+      long spectatorCount,
+      @Nullable String viewerRole) {}
 
   record RoomListRow(
       UUID roomId,

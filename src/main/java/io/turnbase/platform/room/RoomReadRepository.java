@@ -204,7 +204,9 @@ class RoomReadRepository {
              gv.min_players, gv.max_players, gv.supports_spectators, gv.supports_mid_game_join,
              coalesce(pc.player_count, 0) as player_count,
              coalesce(cap.player_capacity, 0) as player_capacity,
-             coalesce(sc.spectator_count, 0) as spectator_count
+             coalesce(sc.spectator_count, 0) as spectator_count,
+             (select role from room_participant
+               where room_id = r.room_id and user_id = :viewerId and left_at is null) as viewer_role
       from room r
       join game g on g.game_id = r.game_id
       join game_version gv on gv.game_id = r.game_id and gv.version = r.game_version
@@ -221,10 +223,11 @@ class RoomReadRepository {
       """;
 
   /** Post-mutation refetch: the caller is already known to have access (they just acted on it). */
-  Optional<RoomResourceRow> findRoomResource(UUID roomId) {
+  Optional<RoomResourceRow> findRoomResource(UUID roomId, UUID viewerId) {
     return jdbcClient
         .sql(RESOURCE_SELECT + " where r.room_id = :roomId")
         .param("roomId", roomId)
+        .param("viewerId", viewerId)
         .query(RoomReadRepository::mapResourceRow)
         .optional();
   }
@@ -263,10 +266,11 @@ class RoomReadRepository {
   }
 
   /** {@code room-rest-api.md} §3.1: {@code visible()} bypassed, {@code state <> 'CLOSED'} kept. */
-  Optional<RoomResourceRow> resolveInviteCode(String inviteCode) {
+  Optional<RoomResourceRow> resolveInviteCode(String inviteCode, UUID viewerId) {
     return jdbcClient
         .sql(RESOURCE_SELECT + " where r.invite_code = :inviteCode and r.state <> 'CLOSED'")
         .param("inviteCode", inviteCode)
+        .param("viewerId", viewerId)
         .query(RoomReadRepository::mapResourceRow)
         .optional();
   }
@@ -445,28 +449,6 @@ class RoomReadRepository {
     return String.join(", ", clauses);
   }
 
-  boolean isVisible(String visibility, @Nullable UUID hostUserId, UUID viewerId) {
-    if ("PUBLIC".equals(visibility)) {
-      return true;
-    }
-    if ("FRIENDS_ONLY".equals(visibility) && hostUserId != null) {
-      if (hostUserId.equals(viewerId)) {
-        return true;
-      }
-      Boolean friends =
-          jdbcClient
-              .sql(
-                  "select exists(select 1 from friendship where user_id_low = least(:a, :b) and"
-                      + " user_id_high = greatest(:a, :b))")
-              .param("a", hostUserId)
-              .param("b", viewerId)
-              .query(Boolean.class)
-              .single();
-      return Boolean.TRUE.equals(friends);
-    }
-    return false;
-  }
-
   List<TeamTemplateInfo> parseTeamTemplates(@Nullable String manifestJson) {
     if (manifestJson == null) {
       throw new IllegalStateException("An ACTIVE game_version must carry a validated manifest.");
@@ -533,7 +515,6 @@ class RoomReadRepository {
 
   static RoomForJoin mapRoomForJoin(ResultSet rs, int rowNum) throws SQLException {
     return new RoomForJoin(
-        rs.getObject("room_id", UUID.class),
         rs.getString("visibility"),
         rs.getString("state"),
         rs.getBoolean("spectating_enabled"),
@@ -541,7 +522,13 @@ class RoomReadRepository {
         rs.getString("invite_code"),
         rs.getBoolean("supports_spectators"),
         rs.getBoolean("supports_mid_game_join"),
-        Objects.requireNonNull(rs.getString("caller_username"), "no such caller"));
+        Objects.requireNonNull(rs.getString("caller_username"), "no such caller"),
+        rs.getBoolean("caller_is_participant"),
+        rs.getBoolean("caller_is_invited"),
+        rs.getBoolean("caller_is_hosts_friend"),
+        rs.getBoolean("caller_is_in_another_room"),
+        rs.getObject("available_team_id", UUID.class),
+        rs.getLong("spectator_count"));
   }
 
   static RoomResourceRow mapResourceRow(ResultSet rs, int rowNum) throws SQLException {
@@ -564,7 +551,8 @@ class RoomReadRepository {
         rs.getBoolean("supports_mid_game_join"),
         rs.getLong("player_count"),
         rs.getLong("player_capacity"),
-        rs.getLong("spectator_count"));
+        rs.getLong("spectator_count"),
+        rs.getString("viewer_role"));
   }
 
   static RoomListRow mapListRow(ResultSet rs, int rowNum) throws SQLException {

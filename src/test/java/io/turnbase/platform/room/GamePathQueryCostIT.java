@@ -144,7 +144,7 @@ class GamePathQueryCostIT extends PostgresIntegrationTest {
         .noneMatch(r -> r.key().startsWith("select username from app_user"));
     assertThat(statements)
         .as("one room_team insert text for every team of a create")
-        .filteredOn(r -> r.key().startsWith("insert into room_team"))
+        .filteredOn(r -> r.key().contains("insert into room_team"))
         .hasSize(1);
 
     // Fresh statistics before both runs: whether autovacuum gets there first must not decide.
@@ -181,7 +181,7 @@ class GamePathQueryCostIT extends PostgresIntegrationTest {
     assertThat(failures).as("FR-DBQ-001").isEmpty();
     assertThat(unexplainable(statements, empty))
         .as("statements that could not be explained must be inserts")
-        .allSatisfy(sql -> assertThat(sql).startsWith("insert"));
+        .allSatisfy(sql -> assertThat(sql).contains("insert into"));
   }
 
   // ---------------------------------------------------------------------
@@ -202,7 +202,18 @@ class GamePathQueryCostIT extends PostgresIntegrationTest {
     StatementRecorder.recording = true;
 
     UUID roomId = createPublicRoom(hostCookie, gameId);
+    // IMP-M22-22: every statement holds a pooled connection, and most also a row lock, for a round
+    // trip. These are the room statements of one create and one join; a new one needs a reason.
+    int created = StatementRecorder.STATEMENTS.size();
+    assertThat(StatementRecorder.STATEMENTS)
+        .as("create: insert, look for a room to release, adopt, answer")
+        .extracting(StatementRecorder.Recorded::key)
+        .hasSize(4);
     join(aliceCookie, roomId, "PLAYER");
+    assertThat(StatementRecorder.STATEMENTS.subList(created, StatementRecorder.STATEMENTS.size()))
+        .as("join: check, lock, check again, insert, raise the version, answer")
+        .extracting(StatementRecorder.Recorded::key)
+        .hasSize(6);
     join(bobCookie, roomId, "SPECTATOR");
     get(bobCookie, "/api/rooms");
     get(bobCookie, "/api/rooms?search=test");

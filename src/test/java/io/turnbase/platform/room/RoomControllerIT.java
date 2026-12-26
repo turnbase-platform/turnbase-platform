@@ -29,6 +29,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -322,6 +324,102 @@ class RoomControllerIT extends PostgresIntegrationTest {
                     .single())
             .isEqualTo(1);
       }
+    }
+  }
+
+  /**
+   * IMP-M22-22: a join locks its own room, not the game's version row, which every room of that
+   * game shares. With that row locked, all joins and creates of one game waited for each other.
+   */
+  @Test
+  void anUncommittedJoinBlocksNoOtherRoomOfTheSameGame() throws Exception {
+    Registered host = registerUser();
+    Registered otherHost = registerUser();
+    Registered joiner = registerUser();
+    Registered otherJoiner = registerUser();
+    Registered creator = registerUser();
+    UUID gameId = seedTwoPlayerGame(true, true);
+    UUID room = createPublicRoom(host, gameId);
+    UUID otherRoom = createPublicRoom(otherHost, gameId);
+    ConfigurableApplicationContext app = Objects.requireNonNull(context);
+    RoomRepository rooms = app.getBean(RoomRepository.class);
+    TransactionTemplate transaction =
+        new TransactionTemplate(app.getBean(PlatformTransactionManager.class));
+
+    try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+      transaction.executeWithoutResult(
+          status -> {
+            rooms.joinRoom(joiner.userId(), room, ParticipantRole.PLAYER, null, 2);
+            Future<ResponseEntity<String>> join =
+                pool.submit(
+                    () ->
+                        postWithCookie(
+                            "/api/rooms/" + otherRoom + "/participants",
+                            otherJoiner.cookie(),
+                            "{\"role\":\"PLAYER\"}"));
+            Future<ResponseEntity<String>> create =
+                pool.submit(
+                    () ->
+                        postWithCookie(
+                            "/api/rooms",
+                            creator.cookie(),
+                            "{\"gameId\":\"%s\",\"visibility\":\"PUBLIC\"}".formatted(gameId)));
+            assertThat(join)
+                .succeedsWithin(Duration.ofSeconds(5))
+                .extracting(ResponseEntity::getStatusCode)
+                .isEqualTo(HttpStatus.CREATED);
+            assertThat(create)
+                .succeedsWithin(Duration.ofSeconds(5))
+                .extracting(ResponseEntity::getStatusCode)
+                .isEqualTo(HttpStatus.CREATED);
+          });
+    }
+  }
+
+  /**
+   * Without the in-process room lock, as when two instances both believe they own the room: the
+   * second join waits for the first one's row lock and must then see the seat it took.
+   */
+  @Test
+  void aJoinThatWaitedForTheRoomSeesTheSeatTakenMeanwhile() throws Exception {
+    Registered host = registerUser();
+    Registered first = registerUser();
+    Registered second = registerUser();
+    UUID room = createPublicRoom(host, seedTwoPlayerGame(true, true));
+    ConfigurableApplicationContext app = Objects.requireNonNull(context);
+    RoomRepository rooms = app.getBean(RoomRepository.class);
+    TransactionTemplate transaction =
+        new TransactionTemplate(app.getBean(PlatformTransactionManager.class));
+
+    try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+      Future<?> late =
+          Objects.requireNonNull(
+              transaction.execute(
+                  status -> {
+                    rooms.joinRoom(first.userId(), room, ParticipantRole.PLAYER, null, 2);
+                    Future<?> waiting =
+                        pool.submit(
+                            () ->
+                                rooms.joinRoom(
+                                    second.userId(), room, ParticipantRole.PLAYER, null, 2));
+                    await()
+                        .atMost(Duration.ofSeconds(5))
+                        .until(
+                            () ->
+                                jdbcClient
+                                        .sql(
+                                            "select count(*) from pg_stat_activity"
+                                                + " where wait_event_type = 'Lock'"
+                                                + " and query like '%for update of r%'")
+                                        .query(Long.class)
+                                        .single()
+                                    > 0);
+                    return waiting;
+                  }));
+      assertThat(late)
+          .failsWithin(Duration.ofSeconds(5))
+          .withThrowableOfType(java.util.concurrent.ExecutionException.class)
+          .withMessageContaining("This room is full.");
     }
   }
 
