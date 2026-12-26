@@ -10,7 +10,8 @@ data:
   TURNBASE_GAME_FRONTEND_ORIGIN_TEMPLATE: {{ include "turnbase.origin" (dict "name" "gameFrontendTemplate" "root" .) | quote }}
   # rate-limiting.md "Client identity": without it every user would have the ingress's address.
   TURNBASE_FRONTEND_TRUSTED_PROXIES: {{ .Values.trustedProxies | quote }}
-  # <service-name>:<port> — this chart's own Platform Monolith Service (IMP-GATE-74).
-  TURNBASE_FRONTEND_UPSTREAM: "{{ .Release.Name }}-platform:{{ .Values.platform.containerPort }}"
+  # This chart's own Platform Monolith Service (IMP-GATE-74), by its full name: nginx looks it up itself, at
+  # run time, and knows no search domains.
+  TURNBASE_FRONTEND_UPSTREAM: "{{ .Release.Name }}-platform.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.platform.containerPort }}"
   # IMP-M18-09: the DNS domain of the platform pods (platform-pods-service.yaml), for `/ws?instance=`.
   TURNBASE_PLATFORM_PODS_DOMAIN: "{{ .Release.Name }}-platform-pods.{{ .Release.Namespace }}.svc.cluster.local"

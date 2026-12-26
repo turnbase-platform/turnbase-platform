@@ -171,6 +171,9 @@ services:
     # and the seeder logs one INFO line and seeds no games.
     volumes:
       - ${TURNBASE_SEED_BUNDLES_HOST_DIR:-../../../target/seed-bundles}:/seed/bundles:ro
+      # The generated login signing key (secrets-and-configuration.md §3.1). In the container itself it would be
+      # gone with every replaced container, and everybody logged out.
+      - platform-secrets:/app/.secrets
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:8081/actuator/health"]
       interval: 5s
@@ -247,4 +250,5 @@ volumes:
   postgres-data:
   redis-data:
   minio-data:
+  platform-secrets:
   sandbox-socket:

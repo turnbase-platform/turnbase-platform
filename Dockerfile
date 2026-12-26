@@ -12,7 +12,10 @@ WORKDIR /app
 # JRE image.
 ADD --chmod=644 https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v2.31.1/opentelemetry-javaagent.jar /opt/opentelemetry-javaagent.jar
 
-RUN useradd --system --create-home --shell /usr/sbin/nologin turnbase && chown turnbase:turnbase /app
+RUN useradd --system --create-home --shell /usr/sbin/nologin turnbase \
+ && mkdir /app/.secrets && chown turnbase:turnbase /app /app/.secrets
+# .secrets holds the generated login signing key (secrets-and-configuration.md §3.1). Compose mounts a volume
+# there, and a new volume takes its owner from this directory.
 USER turnbase
 
 COPY target/turnbase-platform-*.jar app.jar

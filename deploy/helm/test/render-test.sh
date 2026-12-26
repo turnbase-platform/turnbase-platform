@@ -63,6 +63,10 @@ expect "no observability" "$out" '!exporter' '!pg_stat_statements' '!grafana'
 out=$(render "${LOCAL[@]}" --set observability.alertmanager.webhookUrl=https://hook.example/x) || fail "a webhook does not render"
 expect "alerts with a webhook" "$out" 'url: "https://hook.example/x"' 'secretName: tb-alertmanager'
 
+# nginx looks the platform up itself and knows no search domains, so a short name would never resolve.
+expect "the frontend's upstream is a full name" "$out" \
+  'TURNBASE_FRONTEND_UPSTREAM: "tb-platform\.[a-z0-9-]+\.svc\.cluster\.local:8080"'
+
 out=$(render -f values-secrets.yaml "${HTTPS[@]}") || fail "the defaults do not render"
 expect "a chart nobody configured" "$out" 'SPRING_PROFILES_ACTIVE: "production"' '!SPRING_PROFILES_ACTIVE: "local"'
 
