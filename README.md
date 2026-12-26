@@ -11,7 +11,7 @@ TurnBase Platform Monolith — Spring Boot 4.1+ on Java 21, packaged by feature
 ```bash
 ./mvnw verify                      # Spotless, Error Prone + NullAway, Modulith verification, tests, coverage
 ./mvnw verify -Pintegration         # + Testcontainers-backed integration tests
-./mvnw spotless:apply              # before opening a PR, not after CI rejects it
+./mvnw spotless:apply              # before merging, not after CI rejects it
 ```
 
 Toolchain is pinned in `.sdkmanrc` (Temurin 21). Enable the local fast-fail once per clone:
@@ -20,15 +20,7 @@ Toolchain is pinned in `.sdkmanrc` (Temurin 21). Enable the local fast-fail once
 git config core.hooksPath .githooks
 ```
 
-**Bootstrap only:** `turnbase-common` has no tagged release yet, so `<turnbase-common.version>` pins
-its current development version. Install it locally before building here:
-
-```bash
-cd ../turnbase-common && ./mvnw install -DskipTests
-```
-
-This step (and the equivalent one in CI) goes away the day `turnbase-common` is first tagged and the
-version property here is bumped to the real release (`conventions.md` §5, IMP-GATE-07).
+`turnbase-common` comes from its public Maven repository on GitHub Pages, so nothing has to be installed first and no token is needed.
 
 ## Package layout
 

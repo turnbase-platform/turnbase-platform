@@ -2,8 +2,7 @@
 #
 # Single-stage: the jar is built by `./mvnw verify`/`package` before `docker build` runs (CI
 # runs both in the same job), not inside the image. Building here too would mean resolving
-# io.github.turnbase-platform:turnbase-grpc a second time in a network-isolated container, which during the
-# conventions.md §5 bootstrap window (IMP-GATE-07) has no registry to resolve it from at all.
+# every dependency a second time, without the cache.
 FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app
 
