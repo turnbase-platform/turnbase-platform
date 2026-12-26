@@ -1,0 +1,14 @@
+{{- if .Values.objectStore.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-object-store
+  labels:
+    {{- include "turnbase.labels" . | nindent 4 }}
+data:
+  # Copies of deploy/compose/object-store/, compared by deploy/helm/test/render-test.sh.
+  start.sh: |
+{{ .Files.Get "files/object-store/start.sh" | indent 4 }}
+  init.sh: |
+{{ .Files.Get "files/object-store/init.sh" | indent 4 }}
+{{- end }}

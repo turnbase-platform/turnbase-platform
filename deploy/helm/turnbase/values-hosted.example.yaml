@@ -1,7 +1,7 @@
 # Example for a hosted environment (hosted-environment.md): real names, HTTPS, databases run by somebody
 # else, and secrets that never pass through a values file. Copy it, replace every `example`, and install with
 #   helm upgrade --install turnbase deploy/helm/turnbase -f <your copy>
-# The chart's own PostgreSQL, Redis and MinIO are the default: leave out the blocks you do not need.
+# The chart's own PostgreSQL, Redis and object store are the default: leave out the blocks you do not need.
 
 origins:
   platform: https://turnbase.example.com
@@ -40,7 +40,7 @@ redis:
   external:
     host: redis.example.internal
     username: turnbase
-minio:
+objectStore:
   enabled: false
   external:
     endpoint: https://s3.example-region.example.com

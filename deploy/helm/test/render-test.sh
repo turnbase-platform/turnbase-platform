@@ -39,9 +39,26 @@ refuse() {
 out=$(render "${LOCAL[@]}") || fail "local does not render"
 expect local "$out" \
   'SPRING_PROFILES_ACTIVE: "local"' 'jdbc:postgresql://tb-postgres:5432/turnbase"' \
-  'SPRING_DATA_REDIS_HOST: "tb-redis"' 'http://tb-minio:9000"' 'name: tb-minio-init-1' \
+  'SPRING_DATA_REDIS_HOST: "tb-redis"' 'http://tb-object-store:8333"' 'name: tb-object-store-init-1' '!minio' \
   '!SPRING_PROFILES_ACTIVE: "production"' '!^  tls:' '!SPRING_DATA_REDIS_SSL_ENABLED'
 [ "$(grep -c '^kind: StatefulSet' <<<"$out")" = 3 ] || fail "local: expected three StatefulSets"
+
+# The object store: each service has a key of its own, and nothing but the S3 port can be reached.
+# document KIND NAME: that one resource.
+document() { awk -v RS='---\n' -v kind="kind: $1\n" -v name="  name: $2\n" 'index($0, kind) && index($0, name)' <<<"$out"; }
+expect "the store" "$(document StatefulSet tb-object-store)" 'command: \["/bin/sh", "/object-store/start.sh"\]' \
+  'mountPath: /run/object-store' 'medium: Memory' 'path: /healthz' 'name: TURNBASE_GAMEHOST_ARTIFACT_STORE_ACCESS_KEY'
+expect "the store's port" "$(document Service tb-object-store)" 'port: 8333' '!port: (8888|9333|8080|9000|23646)'
+expect "the store's settings" "$(document ConfigMap tb-object-store)" '-ip.bind=127.0.0.1' '-master.telemetry=false' \
+  '-s3.port.iceberg=0' '-s3.port.lance=0' 'Read:\$bucket/artifacts/\*'
+expect "the Game Host's key" "$(document Secret tb-gamehost)" 'ACCESS_KEY: "test-gamehost-key"' '!test-(platform|admin)-key'
+expect "the platform's key" "$(document Secret tb-platform)" 'ACCESS_KEY: "test-platform-key"' '!test-(gamehost|admin)-key'
+expect "no address for browsers" "$(document ConfigMap tb-platform)" 'ARTIFACT_STORE_ENDPOINT' '!PUBLIC_ENDPOINT'
+for script in start.sh init.sh; do
+  cmp -s "$CHART/files/object-store/$script" "../../compose/object-store/$script" ||
+    fail "files/object-store/$script differs from deploy/compose/object-store/$script: copy it"
+done
+
 # The rules reach Prometheus whole, it looks at every pod, and it can tell the Alertmanager.
 expect "alerts" "$out" 'alert: GameMadeForbiddenCall' 'alert: SandboxesNotWatched' "names: \\['tb-gamehost-pods'\\]" \
   "names: \\['tb-platform-pods'\\]" "targets: \\['tb-alertmanager:9093'\\]" '/etc/prometheus/alert-rules.yml' '!webhook_configs' \
@@ -81,17 +98,20 @@ expect hosted "$out" \
   'TURNBASE_ARTIFACT_STORE_REGION: "example-region"' \
   'name: "?turnbase-platform-secrets' 'name: "?turnbase-gamehost-secrets' 'name: "?turnbase-grafana-secrets' \
   '^  tls:' 'secretName: turnbase-games-tls' \
-  '!^kind: Secret' '!^kind: StatefulSet' '!tb-(postgres|redis|minio)($|[^-]|-[^e])' \
+  '!^kind: Secret' '!^kind: StatefulSet' '!tb-(postgres|redis|object-store)($|[^-]|-[^e])' \
   'name: "?turnbase-monitoring-secrets' 'postgres.example.internal:5432/turnbase\?sslmode=require"' \
   'rediss://redis.example.internal:6379' '!name: tb-monitor-role' '!SPRING_PROFILES_ACTIVE: "local"'
 [ "$(grep -c 'TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12"' <<<"$out")" = 2 ] ||
   fail "hosted: the frontend and the platform must trust the same proxies"
 
 out=$(render "${LOCAL[@]}" --set postgres.existingSecret=my-pg --set redis.existingSecret=my-redis \
-  --set minio.existingSecret=my-minio --set platform.existingSecret=my-platform) ||
+  --set objectStore.existingSecret=my-store --set platform.existingSecret=my-platform) ||
   fail "existing secrets for the bundled databases do not render"
-expect "existing secrets, bundled databases" "$out" 'name: "?my-pg' 'name: "?my-redis' 'name: "?my-minio' 'name: "?my-platform'
+expect "existing secrets, bundled databases" "$out" 'name: "?my-pg' 'name: "?my-redis' 'name: "?my-store' 'name: "?my-platform'
 [ "$(grep -c '^kind: Secret' <<<"$out")" = 3 ] || fail "only the gamehost, grafana and exporter Secrets should be left"
+
+out=$(render "${LOCAL[@]}" --set objectStore.publicEndpoint=https://files.example) || fail "an address for uploads does not render"
+expect "an address for browsers" "$out" 'TURNBASE_ARTIFACT_STORE_PUBLIC_ENDPOINT: "https://files.example"'
 
 out=$(render "${LOCAL[@]}" --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-read-timeout=99' \
   --set-string 'ingress.annotations.cert-manager\.io/cluster-issuer=le') || fail "ingress annotations do not render"
@@ -102,7 +122,8 @@ refuse "games over http" "origins.gameFrontendTemplate must be https" -f values-
   --set origins.platform=https://a.example
 refuse "external postgres without a host" "postgres.external.host" "${LOCAL[@]}" --set postgres.enabled=false
 refuse "external redis without a host" "redis.external.host" "${LOCAL[@]}" --set redis.enabled=false
-refuse "external store without an endpoint" "minio.external.endpoint" "${LOCAL[@]}" --set minio.enabled=false
+refuse "external store without an endpoint" "objectStore.external.endpoint" "${LOCAL[@]}" --set objectStore.enabled=false
+refuse "no key for the Game Host" "objectStore.gamehostAccessKey" "${LOCAL[@]}" --set objectStore.gamehostAccessKey=
 refuse "no password" "must be set" -f "$CHART/values-local.yaml"
 
 helm lint "$CHART" "${LOCAL[@]}" --quiet || fail "helm lint, local"

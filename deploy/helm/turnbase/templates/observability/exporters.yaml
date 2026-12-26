@@ -26,7 +26,7 @@ data:
 {{ $.Files.Get "files/monitor-role.sql" | indent 4 }}
 ---
 # Creates the exporter's role in the bundled PostgreSQL. An external one needs it made beforehand
-# (hosted-environment.md). An ordinary Job for the reasons in minio-init-job.yaml.
+# (hosted-environment.md). An ordinary Job for the reasons in object-store-init-job.yaml.
 apiVersion: batch/v1
 kind: Job
 metadata:

@@ -1,0 +1,16 @@
+{{- if .Values.objectStore.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-object-store-data
+  labels:
+    {{- include "turnbase.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- if .Values.objectStore.storage.storageClassName }}
+  storageClassName: {{ .Values.objectStore.storage.storageClassName }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.objectStore.storage.size }}
+{{- end }}

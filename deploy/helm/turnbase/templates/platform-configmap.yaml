@@ -16,6 +16,9 @@ data:
   SPRING_DATASOURCE_USERNAME: {{ .Values.postgres.appUser | quote }}
   SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: {{ .Values.platform.db.poolMaxSize | quote }}
   {{- include "turnbase.sharedStoresEnv" . | trim | nindent 2 }}
+  {{- with .Values.objectStore.publicEndpoint }}
+  TURNBASE_ARTIFACT_STORE_PUBLIC_ENDPOINT: {{ . | quote }}
+  {{- end }}
   MANAGEMENT_SERVER_PORT: {{ .Values.platform.managementPort | quote }}
   # No MANAGEMENT_SERVER_ADDRESS: unset in every profile (local-environment.md §1, IMP-GATE-14).
   # A kubelet probes the pod IP directly, so binding this to 127.0.0.1 would fail every

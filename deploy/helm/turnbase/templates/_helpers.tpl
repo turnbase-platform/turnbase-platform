@@ -8,7 +8,7 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 {{- end }}
 
 {{/*
-Selector labels for a named component (platform, gamehost, postgres, redis, minio, ...).
+Selector labels for a named component (platform, gamehost, postgres, redis, object-store, ...).
 */}}
 {{- define "turnbase.selectorLabels" -}}
 app.kubernetes.io/name: {{ .component }}
@@ -52,13 +52,13 @@ SPRING_DATA_REDIS_USERNAME: {{ .username | quote }}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if .Values.minio.enabled }}
-TURNBASE_ARTIFACT_STORE_ENDPOINT: "http://{{ .Release.Name }}-minio:9000"
+{{- if .Values.objectStore.enabled }}
+TURNBASE_ARTIFACT_STORE_ENDPOINT: "http://{{ .Release.Name }}-object-store:8333"
 {{- else }}
-{{- with .Values.minio.external }}
-TURNBASE_ARTIFACT_STORE_ENDPOINT: {{ required "minio.external.endpoint must be set when minio.enabled is false" .endpoint | quote }}
+{{- with .Values.objectStore.external }}
+TURNBASE_ARTIFACT_STORE_ENDPOINT: {{ required "objectStore.external.endpoint must be set when objectStore.enabled is false" .endpoint | quote }}
 TURNBASE_ARTIFACT_STORE_REGION: {{ .region | quote }}
 {{- end }}
 {{- end }}
-TURNBASE_ARTIFACT_STORE_BUCKET: {{ .Values.minio.bucket | quote }}
+TURNBASE_ARTIFACT_STORE_BUCKET: {{ .Values.objectStore.bucket | quote }}
 {{- end }}

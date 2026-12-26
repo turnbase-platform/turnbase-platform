@@ -1,0 +1,96 @@
+{{- if .Values.objectStore.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-object-store
+  labels:
+    {{- include "turnbase.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ .Release.Name }}-object-store
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "turnbase.selectorLabels" (dict "component" "object-store" "root" .) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "turnbase.selectorLabels" (dict "component" "object-store" "root" .) | nindent 8 }}
+      annotations:
+        # The store reads its keys only when it starts. Keys from an `existingSecret` need a restart by hand.
+        checksum/keys: {{ list .Values.objectStore (.Files.Get "files/object-store/start.sh") | toJson | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: object-store
+          image: {{ .Values.objectStore.image }}
+          command: ["/bin/sh", "/object-store/start.sh"]
+          securityContext:
+            allowPrivilegeEscalation: false
+          ports:
+            - name: s3
+              containerPort: 8333
+          resources:
+            {{- toYaml .Values.objectStore.resources | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ include "turnbase.secretName" (dict "component" "object-store" "values" .Values.objectStore "root" .) }}
+          env:
+            - name: TURNBASE_ARTIFACT_STORE_BUCKET
+              value: {{ .Values.objectStore.bucket | quote }}
+            - name: OBJECT_STORE_MIN_FREE
+              value: {{ .Values.objectStore.minFree | quote }}
+            # Each service's key, from the Secret that service reads.
+            - name: TURNBASE_ARTIFACT_STORE_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "turnbase.secretName" (dict "component" "platform" "values" .Values.platform "root" .) }}
+                  key: TURNBASE_ARTIFACT_STORE_ACCESS_KEY
+            - name: TURNBASE_ARTIFACT_STORE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "turnbase.secretName" (dict "component" "platform" "values" .Values.platform "root" .) }}
+                  key: TURNBASE_ARTIFACT_STORE_SECRET_KEY
+            - name: TURNBASE_GAMEHOST_ARTIFACT_STORE_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "turnbase.secretName" (dict "component" "gamehost" "values" .Values.gamehost "root" .) }}
+                  key: TURNBASE_ARTIFACT_STORE_ACCESS_KEY
+            - name: TURNBASE_GAMEHOST_ARTIFACT_STORE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "turnbase.secretName" (dict "component" "gamehost" "values" .Values.gamehost "root" .) }}
+                  key: TURNBASE_ARTIFACT_STORE_SECRET_KEY
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: scripts
+              mountPath: /object-store
+              readOnly: true
+            - name: keys
+              mountPath: /run/object-store
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: s3
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: s3
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-object-store-data
+        - name: scripts
+          configMap:
+            name: {{ .Release.Name }}-object-store
+        # start.sh writes every key here, so it stays in memory.
+        - name: keys
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+{{- end }}

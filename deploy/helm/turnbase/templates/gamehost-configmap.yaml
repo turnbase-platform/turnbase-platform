@@ -10,7 +10,7 @@ data:
   # <service-name>:<port> — local-environment.md §7.8 (IMP-GATE-09). platform is this chart's
   # own Platform Monolith Service.
   TURNBASE_GAMEHOST_ORCHESTRATION_ADDRESS: "{{ .Release.Name }}-platform:{{ .Values.platform.containerPort }}"
-  # The image defaults to the compose hostname `redis` and `minio`; this chart's Services carry
-  # the release name. Mirrors platform-configmap.yaml (the password and the scoped artifact
-  # credential are in gamehost-secret.yaml).
+  # The image defaults to the compose hostname `redis` and `object-store`; this chart's Services carry
+  # the release name. Mirrors platform-configmap.yaml (the password and its key for the
+  # store are in gamehost-secret.yaml).
   {{- include "turnbase.sharedStoresEnv" . | trim | nindent 2 }}

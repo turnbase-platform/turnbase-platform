@@ -204,25 +204,36 @@ redis:
     size: 1Gi
     storageClassName: ""
 
-minio:
-  # false: use the S3-compatible store in `external` and create nothing here. `bucket` still applies; it
-  # must exist, private, with a credential limited to it (templates/minio-policy-configmap.yaml).
+# Holds the uploaded and published games (ADR-0028).
+objectStore:
+  # false: use the S3-compatible store in `external` and create nothing here. `bucket` still applies: it must
+  # exist and be private, with the rights in deploy/compose/object-store/start.sh and the CORS rule in init.sh.
   enabled: true
   external:
     # With the scheme, without the bucket.
     endpoint: ""
     region: us-east-1
-  # Name of a Secret made beforehand, used instead of the one this chart creates. Keys: MINIO_ROOT_USER, MINIO_ROOT_PASSWORD.
+  # The address browsers upload to, when it is not the one the services use. With the bundled store it must lead
+  # to port 8333 of the object-store Service.
+  publicEndpoint: ""
+  # Name of a Secret made beforehand, used instead of the one this chart creates. Keys: OBJECT_STORE_ADMIN_ACCESS_KEY,
+  # OBJECT_STORE_ADMIN_SECRET_KEY.
   existingSecret: ""
-  image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+  image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
   mcImage: pgsty/mc:RELEASE.2026-09-16T00-00-00Z
-  rootUser: ""
-  rootPassword: ""
-  # The scoped service credential (IMP-M10-21), provisioned by the minio-init Job and limited to
-  # `bucket` by the policy in templates/minio-policy-configmap.yaml. Must differ from the root pair.
+  # Three different keys: the administrator's makes the bucket, the platform's is limited to it, and the Game
+  # Host's can only read published games.
+  adminAccessKey: ""
+  adminSecretKey: ""
   appAccessKey: ""
   appSecretKey: ""
+  gamehostAccessKey: ""
+  gamehostSecretKey: ""
   bucket: turnbase-bundles
+  # Uploads stop when the volume has less than this left.
+  minFree: 1GiB
+  resources:
+    limits: {memory: 512Mi}
   storage:
     size: 5Gi
     storageClassName: ""
