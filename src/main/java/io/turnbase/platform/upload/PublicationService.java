@@ -59,7 +59,7 @@ class PublicationService {
         continue;
       }
       artifactStore.put(
-          ObjectKeys.unpacked(gameId, version, entry.name()),
+          ObjectKeys.published(gameId, version, entry.name()),
           entry.data(),
           contentTypeOf(entry.name()));
       publishedCount++;
@@ -82,7 +82,7 @@ class PublicationService {
     // half-unpacked-tree failure mode (a crash mid-write) is caught before anything can serve from
     // this version — a per-object byte-for-byte re-verification is a further hardening this item
     // leaves for later; see the session report.
-    List<String> written = artifactStore.listKeys(ObjectKeys.unpackedPrefix(gameId, version));
+    List<String> written = artifactStore.listKeys(ObjectKeys.publishedPrefix(gameId, version));
     if (written.size() != publishedCount) {
       log.error(
           "Publication write-verify mismatch for {}/{}: wrote {} objects, listed {}.",

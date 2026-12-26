@@ -79,7 +79,7 @@ class GameAssetControllerIT extends PostgresIntegrationTest {
     UUID gameId = seedGame();
     activateVersion(gameId, "1.0.0");
     byte[] content = "console.log('hi');".getBytes(StandardCharsets.UTF_8);
-    artifactStore.put(ObjectKeys.unpacked(gameId, "1.0.0", "main.js"), content, "text/javascript");
+    artifactStore.put(ObjectKeys.published(gameId, "1.0.0", "main.js"), content, "text/javascript");
 
     ResponseEntity<byte[]> response =
         restTemplate.getForEntity(
@@ -102,7 +102,7 @@ class GameAssetControllerIT extends PostgresIntegrationTest {
     activateVersion(gameId, "1.0.0");
     activateVersion(gameId, "1.1.0");
     artifactStore.put(
-        ObjectKeys.unpacked(gameId, "1.0.0", "main.js"),
+        ObjectKeys.published(gameId, "1.0.0", "main.js"),
         "old".getBytes(StandardCharsets.UTF_8),
         "text/javascript");
 
@@ -122,7 +122,7 @@ class GameAssetControllerIT extends PostgresIntegrationTest {
         .param("gameId", gameId)
         .update();
     artifactStore.put(
-        ObjectKeys.unpacked(gameId, "1.0.0", "main.js"),
+        ObjectKeys.published(gameId, "1.0.0", "main.js"),
         "x".getBytes(StandardCharsets.UTF_8),
         "text/javascript");
 
@@ -160,7 +160,7 @@ class GameAssetControllerIT extends PostgresIntegrationTest {
     UUID gameId = seedGame();
     activateVersion(gameId, "1.0.0");
     artifactStore.put(
-        ObjectKeys.unpacked(gameId, "1.0.0", "main.js"),
+        ObjectKeys.published(gameId, "1.0.0", "main.js"),
         "x".getBytes(StandardCharsets.UTF_8),
         "text/javascript");
 

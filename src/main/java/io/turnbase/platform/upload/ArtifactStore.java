@@ -8,10 +8,10 @@ import java.util.Optional;
 
 /**
  * {@code file-uploads.md} § Storage Abstraction: pre-signed URLs, put/get/delete, over whichever
- * backend (MinIO locally and in tests, AWS S3 in production) {@link ArtifactStoreConfig}'s raw
- * {@code S3Client} is pointed at via endpoint override. Object-key shapes are {@code
- * bundle-format.md} §5.1: {@code bundles/{gameId}/{version}/bundle.zip}, {@code
- * unpacked/{gameId}/{version}/<archive-relative path>}, {@code
+ * backend (SeaweedFS by default, or any other S3-compatible store) {@link ArtifactStoreConfig}'s
+ * raw {@code S3Client} is pointed at via endpoint override. Object-key shapes are {@code
+ * bundle-format.md} §5.1: {@code incoming/{gameId}/{version}/bundle.zip}, {@code
+ * published/{gameId}/{version}/<archive-relative path>}, {@code
  * artifacts/{gameId}/{version}/backend.jar}.
  */
 interface ArtifactStore {

@@ -51,6 +51,7 @@ class UploadSlotCleanupJobIT extends PostgresIntegrationTest {
     ArtifactStoreProperties properties =
         new ArtifactStoreProperties(
             MINIO.getS3URL(),
+            MINIO.getS3URL(),
             ARTIFACT_BUCKET,
             "us-east-1",
             MINIO.getUserName(),
@@ -138,7 +139,7 @@ class UploadSlotCleanupJobIT extends PostgresIntegrationTest {
     UUID gameId = insertGame();
     UUID versionId = UUID.randomUUID();
     artifactStore.put(
-        ObjectKeys.unpacked(gameId, "1.0.0", "frontend/main.js"),
+        ObjectKeys.published(gameId, "1.0.0", "frontend/main.js"),
         "console.log(1)".getBytes(java.nio.charset.StandardCharsets.UTF_8),
         "text/javascript");
     artifactStore.put(
@@ -155,7 +156,7 @@ class UploadSlotCleanupJobIT extends PostgresIntegrationTest {
 
     job.run();
 
-    assertThat(artifactStore.listKeys(ObjectKeys.unpackedPrefix(gameId, "1.0.0"))).isEmpty();
+    assertThat(artifactStore.listKeys(ObjectKeys.publishedPrefix(gameId, "1.0.0"))).isEmpty();
     assertThat(artifactStore.listKeys(ObjectKeys.artifactsPrefix(gameId, "1.0.0"))).isEmpty();
   }
 
@@ -164,7 +165,7 @@ class UploadSlotCleanupJobIT extends PostgresIntegrationTest {
     UUID gameId = insertGame();
     UUID versionId = UUID.randomUUID();
     artifactStore.put(
-        ObjectKeys.unpacked(gameId, "1.0.0", "frontend/main.js"),
+        ObjectKeys.published(gameId, "1.0.0", "frontend/main.js"),
         "console.log(1)".getBytes(java.nio.charset.StandardCharsets.UTF_8),
         "text/javascript");
     jdbcClient
@@ -177,7 +178,7 @@ class UploadSlotCleanupJobIT extends PostgresIntegrationTest {
 
     job.run();
 
-    assertThat(artifactStore.listKeys(ObjectKeys.unpackedPrefix(gameId, "1.0.0"))).isNotEmpty();
+    assertThat(artifactStore.listKeys(ObjectKeys.publishedPrefix(gameId, "1.0.0"))).isNotEmpty();
   }
 
   private UUID insertGame() {

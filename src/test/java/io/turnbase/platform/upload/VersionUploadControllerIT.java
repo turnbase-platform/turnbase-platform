@@ -242,7 +242,7 @@ class VersionUploadControllerIT extends PostgresIntegrationTest {
         .sql(
             "insert into game_version (version_id, game_id, version, status, bundle_object_key,"
                 + " declared_size_bytes, upload_expires_at, claimed_by, claimed_until)"
-                + " values (:id, :gameId, '1.0.0', 'PROCESSING', 'bundles/x/1.0.0/bundle.zip', 1000,"
+                + " values (:id, :gameId, '1.0.0', 'PROCESSING', 'incoming/x/1.0.0/bundle.zip', 1000,"
                 + " :expires, 'dead-worker', :claimedUntil)")
         .param("id", versionId)
         .param("gameId", gameId)

@@ -41,6 +41,7 @@ class ArtifactBucketReadinessCheckIT extends PostgresIntegrationTest {
               client,
               new ArtifactStoreProperties(
                   MINIO.getS3URL(),
+                  MINIO.getS3URL(),
                   "turnbase-bundles-present",
                   "us-east-1",
                   MINIO.getUserName(),
@@ -57,6 +58,7 @@ class ArtifactBucketReadinessCheckIT extends PostgresIntegrationTest {
           new ArtifactBucketReadinessCheck(
               client,
               new ArtifactStoreProperties(
+                  MINIO.getS3URL(),
                   MINIO.getS3URL(),
                   "does-not-exist",
                   "us-east-1",

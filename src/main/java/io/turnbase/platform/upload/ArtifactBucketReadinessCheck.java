@@ -10,8 +10,8 @@ import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
 /**
  * local-environment.md §5: the application asserts the bundle bucket exists and never creates it —
  * a service that creates its own bucket needs bucket-creation rights it must not hold in
- * production. The bucket is created by the {@code minio-init} compose step, or the equivalent
- * Kubernetes {@code Job}, before this process ever starts.
+ * production. The bucket is created by the {@code object-store-init} compose step, or the
+ * equivalent Kubernetes {@code Job}, before this process ever starts.
  */
 @Component
 public class ArtifactBucketReadinessCheck implements ApplicationRunner {
@@ -35,7 +35,7 @@ public class ArtifactBucketReadinessCheck implements ApplicationRunner {
           "Artifact store bucket '"
               + properties.bucket()
               + "' does not exist. Set TURNBASE_ARTIFACT_STORE_BUCKET to an existing bucket, or"
-              + " run the minio-init step (local-environment.md §5) before starting the"
+              + " run the object-store-init step (local-environment.md §5) before starting the"
               + " application.",
           e);
     }

@@ -45,7 +45,7 @@ class GameAssetController {
 
     ArtifactStore.StoredObject object =
         artifactStore
-            .get(ObjectKeys.unpacked(gameId, version, relativePath))
+            .get(ObjectKeys.published(gameId, version, relativePath))
             .orElseThrow(() -> new NotFoundException("Not found."));
 
     String nonce = gameResponseHeaders.newNonce();

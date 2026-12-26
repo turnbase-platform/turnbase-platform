@@ -12,15 +12,15 @@ final class ObjectKeys {
   private ObjectKeys() {}
 
   static String bundle(UUID gameId, String version) {
-    return "bundles/%s/%s/bundle.zip".formatted(gameId, version);
+    return "incoming/%s/%s/bundle.zip".formatted(gameId, version);
   }
 
-  static String unpackedPrefix(UUID gameId, String version) {
-    return "unpacked/%s/%s/".formatted(gameId, version);
+  static String publishedPrefix(UUID gameId, String version) {
+    return "published/%s/%s/".formatted(gameId, version);
   }
 
-  static String unpacked(UUID gameId, String version, String archiveRelativePath) {
-    return unpackedPrefix(gameId, version) + archiveRelativePath;
+  static String published(UUID gameId, String version, String archiveRelativePath) {
+    return publishedPrefix(gameId, version) + archiveRelativePath;
   }
 
   static String artifactsPrefix(UUID gameId, String version) {

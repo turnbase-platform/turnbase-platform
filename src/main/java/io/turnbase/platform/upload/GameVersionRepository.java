@@ -423,7 +423,7 @@ class GameVersionRepository {
   }
 
   /**
-   * Duty 4: candidates for orphaned {@code unpacked/}/{@code artifacts/} objects — any version not
+   * Duty 4: candidates for orphaned {@code published/}/{@code artifacts/} objects — any version not
    * in {@code (ACTIVE, SUPERSEDED)}. Best-effort; a version that never got that far simply has
    * nothing under its prefix to delete.
    */

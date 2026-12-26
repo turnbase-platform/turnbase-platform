@@ -74,7 +74,7 @@ class UploadSlotCleanupJob {
   private void purgeOrphanedTrees(GameVersionRepository.PurgeCandidate candidate) {
     try {
       artifactStore.deletePrefix(
-          ObjectKeys.unpackedPrefix(candidate.gameId(), candidate.version()));
+          ObjectKeys.publishedPrefix(candidate.gameId(), candidate.version()));
       artifactStore.deletePrefix(
           ObjectKeys.artifactsPrefix(candidate.gameId(), candidate.version()));
     } catch (RuntimeException e) {

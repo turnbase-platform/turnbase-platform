@@ -11,7 +11,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * <p>The three endpoint fields are Google's own fixed URLs by default, not a per-environment
  * concern the way {@code artifact-store.endpoint} is — they are configurable purely so a test can
  * point {@link GoogleOAuthClient} at a local stub instead of the real Google, the same reason
- * {@code artifact-store.endpoint} can point at a Testcontainers MinIO.
+ * {@code artifact-store.endpoint} can point at an object store in a container.
  */
 @ConfigurationProperties(prefix = "turnbase.oauth.google")
 public record OAuthProperties(

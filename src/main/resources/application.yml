@@ -310,9 +310,11 @@ turnbase:
   artifact-store:
     # Non-secret tunables (local-environment.md §7.9). Access/secret key have no default —
     # secrets-and-configuration.md §2: a missing secret must fail startup, never fall back.
-    endpoint: ${TURNBASE_ARTIFACT_STORE_ENDPOINT:http://minio:9000}
+    endpoint: ${TURNBASE_ARTIFACT_STORE_ENDPOINT:http://object-store:8333}
+    # The address signed upload URLs name: a browser cannot reach the internal one above.
+    public-endpoint: ${TURNBASE_ARTIFACT_STORE_PUBLIC_ENDPOINT:${turnbase.artifact-store.endpoint}}
     bucket: ${TURNBASE_ARTIFACT_STORE_BUCKET:turnbase-bundles}
-    # Part of every request's signature: a hosted store refuses the wrong one. MinIO's default.
+    # Part of every request's signature: a hosted store refuses the wrong one.
     region: ${TURNBASE_ARTIFACT_STORE_REGION:us-east-1}
     access-key: ${TURNBASE_ARTIFACT_STORE_ACCESS_KEY}
     secret-key: ${TURNBASE_ARTIFACT_STORE_SECRET_KEY}
