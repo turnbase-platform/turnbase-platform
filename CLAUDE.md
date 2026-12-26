@@ -42,7 +42,7 @@ that was going to catch the next one.
 ```bash
 ./mvnw spotless:apply     # NOT optional — CI fails on format, and a bounced pipeline costs a turn
 ./mvnw verify             # unit + Modulith verification + coverage
-./mvnw verify -Pintegration   # Testcontainers: Postgres, Redis, MinIO
+./mvnw verify -Pintegration   # Testcontainers: Postgres, Redis, SeaweedFS
 ```
 
 **Error Prone and NullAway fail the compile, not a later phase** ([ADR-0015](../docs/decisions/0015-static-analysis-error-prone-nullaway.md)).

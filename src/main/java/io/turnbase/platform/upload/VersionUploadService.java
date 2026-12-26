@@ -239,6 +239,19 @@ public class VersionUploadService {
     bundleValidationService.validateAsync(row.gameId(), row.versionId(), arrivedViaAdminListener);
   }
 
+  /**
+   * Writes a bundle where the slot's pre-signed URL would have put it, for a caller inside the
+   * platform that already holds the bytes ({@code seed}). {@link #confirm} still checks them.
+   */
+  public void storeBundle(UUID gameId, String version, byte[] bundle) {
+    artifactStore.put(ObjectKeys.bundle(gameId, version), bundle, "application/zip");
+  }
+
+  /** Whether the file the Game Host downloads to start this version is in the store. */
+  public boolean isBackendStored(UUID gameId, String version) {
+    return artifactStore.sizeOf(ObjectKeys.backendJar(gameId, version)).isPresent();
+  }
+
   public VersionResource get(UUID gameId, UUID uploadId) {
     return VersionResource.of(findOwnedRow(gameId, uploadId));
   }

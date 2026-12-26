@@ -5,15 +5,12 @@ import io.turnbase.platform.upload.CreateVersionResponse;
 import io.turnbase.platform.upload.VersionResource;
 import io.turnbase.platform.upload.VersionUploadService;
 import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
@@ -23,9 +20,11 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * {@code local-environment.md} §6: every {@code <gameId>.zip} in {@code turnbase.seed.bundles-dir}
- * goes through the real upload pipeline — slot, {@code PUT}, confirm, validate, activate — never
- * around it. The seeder is the official deployment path, so it confirms with {@code
- * arrivedViaAdminListener = true} ({@code bundle-format.md} §1.1, E4).
+ * goes through the real upload pipeline — slot, store, confirm, validate, activate — never around
+ * it. The one difference is that the bundle is written to the store directly, not through the
+ * pre-signed URL: that URL carries the address browsers use, which this process may not reach. The
+ * seeder is the official deployment path, so it confirms with {@code arrivedViaAdminListener =
+ * true} ({@code bundle-format.md} §1.1, E4).
  */
 @Component
 class GameBundleSeeder {
@@ -37,7 +36,6 @@ class GameBundleSeeder {
   private final SeedProperties properties;
   private final SeedRepository repository;
   private final VersionUploadService uploadService;
-  private final HttpClient httpClient = HttpClient.newHttpClient();
 
   GameBundleSeeder(
       SeedProperties properties, SeedRepository repository, VersionUploadService uploadService) {
@@ -71,8 +69,10 @@ class GameBundleSeeder {
     UUID gameId = UUID.fromString(name.substring(0, name.length() - ".zip".length()));
 
     repository.insertOfficialGame(gameId);
-    if (repository.hasActiveVersion(gameId)) {
+    Optional<String> active = repository.findActiveVersion(gameId);
+    if (active.isPresent()) {
       log.info("Official game {} already has an active version; skipping {}.", gameId, name);
+      reportMissingFiles(gameId, active.get());
       return;
     }
 
@@ -80,7 +80,7 @@ class GameBundleSeeder {
     String version = readVersion(content, name);
     CreateVersionResponse slot =
         uploadService.createSlot(gameId, new CreateVersionRequest(version, content.length));
-    put(slot.uploadUrl(), content);
+    uploadService.storeBundle(gameId, version, content);
     uploadService.confirm(gameId, slot.uploadId(), true);
 
     VersionResource resource = awaitTerminal(gameId, slot.uploadId());
@@ -92,16 +92,19 @@ class GameBundleSeeder {
     log.info("Seeded official game {} version {} from {}.", gameId, version, name);
   }
 
-  private void put(URI url, byte[] content) throws IOException, InterruptedException {
-    HttpResponse<Void> response =
-        httpClient.send(
-            HttpRequest.newBuilder(url)
-                .PUT(HttpRequest.BodyPublishers.ofByteArray(content))
-                .build(),
-            HttpResponse.BodyHandlers.discarding());
-    if (response.statusCode() / 100 != 2) {
-      throw new IllegalStateException(
-          "PUT of the seed bundle to its pre-signed URL failed with " + response.statusCode());
+  /**
+   * A new, empty store beside an old database leaves every game listed and none able to start.
+   * Nothing here can repair it, because an active version is never replaced; the log line names the
+   * section that can.
+   */
+  private void reportMissingFiles(UUID gameId, String version) {
+    if (!uploadService.isBackendStored(gameId, version)) {
+      log.error(
+          "Game {} version {} is active but its files are not in the object store, so it cannot"
+              + " start. See local-environment.md section 5, \"An existing stack after the change of"
+              + " store\".",
+          gameId,
+          version);
     }
   }
 

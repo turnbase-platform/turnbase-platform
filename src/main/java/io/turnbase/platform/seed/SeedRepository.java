@@ -5,6 +5,7 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -131,12 +132,16 @@ class SeedRepository {
         .update();
   }
 
-  boolean hasActiveVersion(UUID gameId) {
+  Optional<String> findActiveVersion(UUID gameId) {
     return jdbcClient
-        .sql("select active_version_id is not null from game where game_id = :gameId")
+        .sql(
+            """
+            select gv.version from game g join game_version gv on gv.version_id = g.active_version_id
+             where g.game_id = :gameId
+            """)
         .param("gameId", gameId)
-        .query(Boolean.class)
-        .single();
+        .query(String.class)
+        .optional();
   }
 
   /** A deterministic id derived from a seed row's own, for rows the spec gives no fixed id. */

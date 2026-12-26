@@ -24,10 +24,12 @@ secrets() {
 TURNBASE_DB_OWNER_PASSWORD=owner-$1
 TURNBASE_DB_APP_PASSWORD=app-$1
 TURNBASE_REDIS_PASSWORD=redis-$1
-MINIO_ROOT_USER=minio-$1
-MINIO_ROOT_PASSWORD=minio-password-$1
+OBJECT_STORE_ADMIN_ACCESS_KEY=store-admin-$1
+OBJECT_STORE_ADMIN_SECRET_KEY=store-admin-password-$1
 TURNBASE_ARTIFACT_STORE_ACCESS_KEY=games-$1
 TURNBASE_ARTIFACT_STORE_SECRET_KEY=games-password-$1
+TURNBASE_GAMEHOST_ARTIFACT_STORE_ACCESS_KEY=gamehost-$1
+TURNBASE_GAMEHOST_ARTIFACT_STORE_SECRET_KEY=gamehost-password-$1
 TURNBASE_ADMIN_USERNAME=admin
 TURNBASE_ADMIN_PASSWORD=admin-$1
 TURNBASE_SEED_BUNDLES_HOST_DIR=$work/no-seed-bundles
@@ -49,7 +51,7 @@ cat > "$work/server.yml" <<YML
 services:
   postgres: { ports: !reset [], networks: [default, store] }
   redis: { ports: !reset [] }
-  minio: { ports: !reset [] }
+  object-store: { ports: !reset [] }
   platform: { ports: !reset [], environment: { OTEL_SDK_DISABLED: "true" } }
   backup: { networks: [default, store], environment: { BACKUP_PASS_SECONDS: 5 } }
   restore: { networks: [default, store] }
@@ -124,7 +126,7 @@ step 'a server with backups'
 docker network create "$name-store" > /dev/null
 on old
 docker compose build -q postgres
-docker compose up -d --no-build --wait postgres redis minio platform backup 2> "$work/up.log" || { cat "$work/up.log" >&2; fail 'the server does not start'; }
+docker compose up -d --no-build --wait postgres redis object-store platform backup 2> "$work/up.log" || { cat "$work/up.log" >&2; fail 'the server does not start'; }
 user $kept kept
 sql "insert into user_session (session_id, user_id, expires_at, key_id) values ('$kept', '$kept', now() + interval '1 day', 'k')"
 game $kept round-trip
@@ -171,7 +173,7 @@ step 'the server is lost'
 user 00000000-0000-4000-8000-000000000004 second-history
 game 00000000-0000-4000-8000-000000000004 never-copied
 hand_over
-docker compose stop postgres redis minio platform > /dev/null 2>&1
+docker compose stop postgres redis object-store platform > /dev/null 2>&1
 
 step 'a new server, with other passwords'
 on new

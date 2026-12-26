@@ -14,9 +14,12 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -26,6 +29,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.client.RestTemplate;
+import software.amazon.awssdk.services.s3.S3Client;
 
 /**
  * {@code local-environment.md} §6 / IMP-M0-12: a start under {@code local} seeds the users, the
@@ -38,6 +42,7 @@ import org.springframework.web.client.RestTemplate;
  * <p>Requirements protected: {@code user-accounts.md} FR-AUTH-006; {@code
  * notifications-invitations.md} FR-NOTIF-001.
  */
+@ExtendWith(OutputCaptureExtension.class)
 class SeedDataIT extends PostgresIntegrationTest {
 
   private static final UUID GAME_ID = UUID.fromString("00000000-0000-4000-8000-0000000000e1");
@@ -224,6 +229,41 @@ class SeedDataIT extends PostgresIntegrationTest {
     assertThat(count("friend_request")).isEqualTo(1);
   }
 
+  /** A new store beside the old database: every game is listed and none can start. */
+  @Test
+  void aGameWhoseFilesAreMissingIsReported(CapturedOutput output) throws Exception {
+    Files.write(bundlesDir.resolve(GAME_ID + ".zip"), TestBundles.validChessBundle("1.0.0"));
+    ConfigurableApplicationContext booted = boot("local", bundlesDir.toString());
+    String backend = "artifacts/%s/1.0.0/backend.jar".formatted(GAME_ID);
+    booted.getBean(S3Client.class).deleteObject(r -> r.bucket(ARTIFACT_BUCKET).key(backend));
+    int before = output.length();
+
+    booted.getBean(SeedRunner.class).run(new DefaultApplicationArguments());
+
+    assertThat(
+            output
+                .toString()
+                .substring(before)
+                .lines()
+                .filter(l -> l.contains("\"level\":\"ERROR\"")))
+        .singleElement()
+        .asString()
+        .contains(GAME_ID.toString(), "1.0.0", "local-environment.md");
+  }
+
+  /** The address in a signed URL is the browser's; a container cannot always reach it. */
+  @Test
+  void aBundleIsSeededWhenTheAddressForBrowsersCannotBeReached() throws IOException {
+    Files.write(bundlesDir.resolve(GAME_ID + ".zip"), TestBundles.validChessBundle("1.0.0"));
+
+    boot(
+        "local",
+        bundlesDir.toString(),
+        "--turnbase.artifact-store.public-endpoint=http://localhost:1");
+
+    assertThat(count("game_version where status = 'ACTIVE'")).isEqualTo(1);
+  }
+
   @Test
   void anUnsetBundleDirectorySeedsNoGamesAndDoesNotFail() {
     boot("local", null);
@@ -252,7 +292,8 @@ class SeedDataIT extends PostgresIntegrationTest {
         .isEqualTo("ACTIVE");
   }
 
-  private ConfigurableApplicationContext boot(String profile, @Nullable String bundlesDirValue) {
+  private ConfigurableApplicationContext boot(
+      String profile, @Nullable String bundlesDirValue, String... more) {
     List<String> args =
         new java.util.ArrayList<>(
             List.of(
@@ -272,6 +313,7 @@ class SeedDataIT extends PostgresIntegrationTest {
     if (bundlesDirValue != null) {
       args.add("--turnbase.seed.bundles-dir=" + bundlesDirValue);
     }
+    args.addAll(List.of(more));
     ConfigurableApplicationContext booted =
         SpringApplication.run(TurnBaseApplication.class, args.toArray(String[]::new));
     context = booted;
